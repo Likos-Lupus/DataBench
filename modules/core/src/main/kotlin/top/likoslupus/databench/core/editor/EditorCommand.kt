@@ -54,3 +54,20 @@ sealed interface EditorCommand {
     data object Redo : EditorCommand
 
 }
+
+val EditorCommand.mutatesDocument: Boolean
+    get() = when (this) {
+        is EditorCommand.MoveCaret,
+        EditorCommand.Copy,
+        EditorCommand.SelectAll,
+            -> false
+
+        is EditorCommand.Delete,
+        EditorCommand.Newline,
+        EditorCommand.Tab,
+        EditorCommand.Cut,
+        EditorCommand.Paste,
+        EditorCommand.Undo,
+        EditorCommand.Redo,
+            -> true
+    }

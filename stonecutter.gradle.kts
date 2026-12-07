@@ -34,7 +34,7 @@ tasks.register("clean") {
 tasks.register("test") {
     group = "verification"
     description = "Runs the pure-JVM test suite."
-    dependsOn(":modules:core:test")
+    dependsOn(":modules:core:test", ":modules:common:test")
 }
 
 tasks.register("checkArchitecture") {

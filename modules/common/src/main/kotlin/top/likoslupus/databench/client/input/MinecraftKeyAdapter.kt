@@ -2,6 +2,7 @@ package top.likoslupus.databench.client.input
 
 import net.minecraft.client.input.KeyEvent
 import org.lwjgl.glfw.GLFW
+import top.likoslupus.databench.core.editor.EditorCommand
 import top.likoslupus.databench.core.editor.EditorController
 import top.likoslupus.databench.core.editor.EditorKey
 
@@ -9,12 +10,17 @@ class MinecraftKeyAdapter(
     private val controller: EditorController,
 ) {
 
-    fun keyPressed(event: KeyEvent): Boolean {
-        val key = toEditorKey(event.key()) ?: return false
+    fun commandFor(event: KeyEvent): EditorCommand? {
+        val key = toEditorKey(event.key()) ?: return null
         val control = event.modifiers() and GLFW.GLFW_MOD_CONTROL != 0
         val shift = event.modifiers() and GLFW.GLFW_MOD_SHIFT != 0
         val alt = event.modifiers() and GLFW.GLFW_MOD_ALT != 0
-        val command = controller.keymap.commandFor(key, control, shift, alt) ?: return false
+        return controller.keymap.commandFor(key, control, shift, alt)
+    }
+
+    fun keyPressed(event: KeyEvent): Boolean {
+        val command = commandFor(event)
+            ?: return false
         return controller.dispatch(command)
     }
 

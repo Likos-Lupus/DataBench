@@ -6,12 +6,15 @@ import top.likoslupus.databench.core.editor.Clipboard
 import top.likoslupus.databench.core.editor.EditorController
 
 class EditorSession(
-    val baselineText: String = "",
+    initialText: String = "",
     clipboard: Clipboard = MinecraftClipboard(),
 ) {
 
+    var baselineText: String = initialText
+        private set
+
     val controller: EditorController = EditorController(
-        document = EditorDocument(baselineText),
+        document = EditorDocument(initialText),
         clipboard = clipboard,
     )
 
@@ -37,6 +40,25 @@ class EditorSession(
         scrollX = 0
         dirtyVersion = -1L
         dirtyValue = false
+    }
+
+    fun markSaved(text: String) {
+        baselineText = text
+        dirtyVersion = -1L
+        dirtyValue = false
+    }
+
+    fun reload(text: String) {
+        baselineText = text
+        controller.reset(text)
+        scrollLine = 0
+        scrollX = 0
+        dirtyVersion = -1L
+        dirtyValue = false
+    }
+
+    fun discard() {
+        reset()
     }
 
 }

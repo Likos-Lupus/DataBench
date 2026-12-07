@@ -24,6 +24,10 @@ dependencies {
     minecraft("com.mojang:minecraft:$minecraftVersion")
 
     api(project(":modules:core"))
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 java {
@@ -42,4 +46,8 @@ kotlin {
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     options.release.set(javaVersion)
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
 }

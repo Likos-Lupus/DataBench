@@ -3,9 +3,10 @@
 DataBench is an in-game datapack editor for Minecraft. The MVP targets single-player worlds and
 Minecraft 26.1.2 on Fabric and NeoForge.
 
-The project currently has the P2 text editor: a shared document model, keyboard and mouse editing,
-selection, undo/redo, clipboard and IME handling, and a dual-Loader editor screen. The datapack
-workspace, language services, and save/reload workflow are not implemented yet.
+The project currently has the P3 workspace: a shared document model and editor, a world datapack
+file tree, directory-pack editing, read-only ZIP packs, tabs, safe file reads/writes, backup and
+conflict checks, and create/rename/delete operations. Language services and the Reload workflow are
+not implemented yet.
 
 ## Requirements
 

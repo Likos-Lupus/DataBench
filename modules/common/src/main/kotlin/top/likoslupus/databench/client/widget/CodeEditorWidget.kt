@@ -15,9 +15,11 @@ import top.likoslupus.databench.client.input.ImeBridge
 import top.likoslupus.databench.client.input.MinecraftKeyAdapter
 import top.likoslupus.databench.client.render.FontMetricsCache
 import top.likoslupus.databench.client.session.EditorSession
+import top.likoslupus.databench.client.theme.DataBenchTheme
 import top.likoslupus.databench.core.document.LineIndex
 import top.likoslupus.databench.core.document.TextBoundaries
 import top.likoslupus.databench.core.editor.InsertKind
+import top.likoslupus.databench.core.editor.mutatesDocument
 import kotlin.math.abs
 
 class CodeEditorWidget(
@@ -27,6 +29,7 @@ class CodeEditorWidget(
     height: Int,
     private val session: EditorSession,
     private val font: Font,
+    var readOnly: Boolean = false,
 ) : AbstractWidget(
     x,
     y,
@@ -116,7 +119,9 @@ class CodeEditorWidget(
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
-        val handled = keyAdapter.keyPressed(event)
+        val command = keyAdapter.commandFor(event) ?: return false
+        if (readOnly && command.mutatesDocument) return false
+        val handled = session.controller.dispatch(command)
         if (handled) {
             ensureCaretVisible()
             metrics.clearTextWidths()
@@ -125,6 +130,7 @@ class CodeEditorWidget(
     }
 
     override fun charTyped(event: CharacterEvent): Boolean {
+        if (readOnly) return false
         val text = TextBoundaries.fromCodePoint(event.codepoint())
             ?: return false
 
@@ -138,6 +144,10 @@ class CodeEditorWidget(
     }
 
     override fun preeditUpdated(event: PreeditEvent?): Boolean {
+        if (readOnly) {
+            ime.clear()
+            return false
+        }
         ime.update(event, font, lineHeight)
         return true
     }
@@ -466,17 +476,16 @@ class CodeEditorWidget(
         private const val SCROLL_PIXELS = 12
         private const val MULTI_CLICK_MILLIS = 400L
         private const val CARET_BLINK_MILLIS = 500L
-
-        private const val BACKGROUND = 0xFF1E1E1E.toInt()
-        private const val TOP_BAR = 0xFF252526.toInt()
-        private const val GUTTER_BACKGROUND = 0xFF252526.toInt()
+        private const val BACKGROUND = DataBenchTheme.EDITOR_BACKGROUND
+        private const val TOP_BAR = DataBenchTheme.PANEL
+        private const val GUTTER_BACKGROUND = DataBenchTheme.GUTTER
         private const val CURRENT_LINE = 0x402A3D52
-        private const val SELECTION = 0x805A7FA0.toInt()
-        private const val BORDER = 0xFF3C3C3C.toInt()
-        private const val TEXT_COLOR = 0xFFE6E6E6.toInt()
-        private const val LINE_NUMBER = 0xFF858585.toInt()
-        private const val CURRENT_LINE_NUMBER = 0xFFE0E0E0.toInt()
-        private const val CARET = 0xFFFFFFFF.toInt()
+        private const val SELECTION = DataBenchTheme.TEXT_SELECTION
+        private const val BORDER = DataBenchTheme.BORDER
+        private const val TEXT_COLOR = DataBenchTheme.TEXT
+        private const val LINE_NUMBER = DataBenchTheme.TEXT_MUTED
+        private const val CURRENT_LINE_NUMBER = DataBenchTheme.TEXT
+        private const val CARET = DataBenchTheme.CARET
 
     }
 

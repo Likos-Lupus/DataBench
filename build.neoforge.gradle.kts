@@ -9,7 +9,7 @@ val modId = providers.gradleProperty("mod_id").get()
 val modVersion = providers.gradleProperty("mod_version").get()
 val minecraftVersion = libs.versions.minecraft.get()
 val javaVersion = libs.versions.java.get().toInt()
-val bundledModules = listOf(":modules:common", ":modules:core")
+val bundledModules = listOf(":modules:core")
 
 group = providers.gradleProperty("maven_group").get()
 version = "$modVersion+$minecraftVersion"
@@ -38,7 +38,12 @@ configurations.matching { it.name == "neoForge" }.configureEach {
 }
 
 sourceSets["main"].apply {
-    kotlin.setSrcDirs(listOf(rootProject.file("platform/neoforge/src/main/kotlin")))
+    kotlin.setSrcDirs(
+        listOf(
+            rootProject.file("modules/common/src/main/kotlin"),
+            rootProject.file("platform/neoforge/src/main/kotlin"),
+        )
+    )
     resources.setSrcDirs(listOf(rootProject.file("platform/neoforge/src/main/resources")))
     resources.srcDir(rootProject.file("modules/common/src/main/resources"))
 }
