@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("build-logic")
     repositories {
         mavenCentral()
         gradlePluginPortal()
@@ -71,6 +72,8 @@ dependencyResolutionManagement {
 
 include(
     ":modules:core",
+    ":modules:application",
+    ":modules:presentation",
     ":modules:common",
 )
 

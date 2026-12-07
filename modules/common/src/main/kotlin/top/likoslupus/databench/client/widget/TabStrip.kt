@@ -8,18 +8,19 @@ import net.minecraft.client.gui.narration.NarrationElementOutput
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
-import top.likoslupus.databench.client.session.WorkspaceSession
 import top.likoslupus.databench.client.theme.DataBenchTheme
+import top.likoslupus.databench.core.document.DocumentId
+import top.likoslupus.databench.presentation.state.WorkbenchUiState
 
 class TabStrip(
     x: Int,
     y: Int,
     width: Int,
     height: Int,
-    private val session: WorkspaceSession,
+    private val state: () -> WorkbenchUiState,
     private val font: Font,
-    private val onSelect: (Int) -> Unit,
-    private val onClose: (Int) -> Unit,
+    private val onSelect: (DocumentId) -> Unit,
+    private val onClose: (DocumentId) -> Unit,
 ) : AbstractWidget(
     x,
     y,
@@ -35,21 +36,18 @@ class TabStrip(
         partialTick: Float,
     ) {
         extractor.fill(
-            x,
-            y,
-            x + width,
-            y + height,
+            x, y,
+            x + width, y + height,
             DataBenchTheme.PANEL
         )
         extractor.fill(
-            x,
-            y + height - 1,
-            x + width,
-            y + height,
+            x, y + height - 1,
+            x + width, y + height,
             DataBenchTheme.BORDER
         )
 
-        val tabs = session.tabs
+        val current = state()
+        val tabs = current.tabs
         if (tabs.isEmpty()) {
             extractor.text(
                 font,
@@ -63,32 +61,26 @@ class TabStrip(
 
         val tabWidth = tabWidth(tabs.size)
         var left = x
-        tabs.forEachIndexed { index, tab ->
-            if (left >= x + width) return@forEachIndexed
+        tabs.forEach { tab ->
+            if (left >= x + width) return@forEach
             val right = minOf(x + width, left + tabWidth)
-            val active = index == session.activeIndex
+            val active = tab.documentId == current.activeDocumentId
             val hovered = mouseX in left..<right && mouseY >= y && mouseY < y + height
             if (active) {
                 extractor.fill(
-                    left,
-                    y,
-                    right,
-                    y + height,
+                    left, y,
+                    right, y + height,
                     DataBenchTheme.BACKGROUND
                 )
                 extractor.fill(
-                    left,
-                    y + height - 2,
-                    right,
-                    y + height,
+                    left, y + height - 2,
+                    right, y + height,
                     DataBenchTheme.ACCENT
                 )
             } else if (hovered) {
                 extractor.fill(
-                    left,
-                    y,
-                    right,
-                    y + height,
+                    left, y,
+                    right, y + height,
                     DataBenchTheme.HOVER
                 )
             }
@@ -97,7 +89,7 @@ class TabStrip(
             val textLeft = left + 8
             val textRight = right - closeWidth - 2
             val ro = if (tab.readOnly) " RO" else ""
-            val dirty = if (tab.session.isDirty) " *" else ""
+            val dirty = if (tab.dirty) " *" else ""
             val label = font.plainSubstrByWidth(
                 tab.name + dirty + ro,
                 (textRight - textLeft).coerceAtLeast(1),
@@ -123,17 +115,23 @@ class TabStrip(
     }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false
-        val tabs = session.tabs
-        if (tabs.isEmpty()) return false
+        if (event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT)
+            return false
+
+        val tabs = state().tabs
+        if (tabs.isEmpty())
+            return false
+
         val tabWidth = tabWidth(tabs.size)
-        if (event.x() < x || event.x() >= x + width) return false
+        if (event.x() < x || event.x() >= x + width)
+            return false
+
         val index = ((event.x() - x) / tabWidth).toInt().coerceIn(0, tabs.lastIndex)
         val right = x + (index + 1) * tabWidth
         if (event.x() >= right - 12) {
-            onClose(index)
+            onClose(tabs[index].documentId)
         } else {
-            onSelect(index)
+            onSelect(tabs[index].documentId)
         }
         return true
     }
@@ -142,9 +140,11 @@ class TabStrip(
         output.add(NarratedElementType.TITLE, message)
     }
 
-    private fun tabWidth(count: Int): Int {
-        if (count <= 0) return width
-        return (width / count).coerceIn(56, 180)
-    }
+    private fun tabWidth(count: Int): Int =
+        if (count <= 0) {
+            width
+        } else {
+            (width / count).coerceIn(56, 180)
+        }
 
 }

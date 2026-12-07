@@ -1,8 +1,8 @@
 package top.likoslupus.databench.workspace
 
+import top.likoslupus.databench.application.port.WorkspacePort
 import top.likoslupus.databench.core.workspace.PathPolicy
 import top.likoslupus.databench.core.workspace.VersionGuard
-import top.likoslupus.databench.core.workspace.WorkspaceBackend
 import top.likoslupus.databench.core.workspace.WorkspacePathRules
 import top.likoslupus.databench.core.workspace.model.*
 import java.io.IOException
@@ -21,7 +21,7 @@ internal class LocalWorkspaceBackend(
     private val workspaceKey: String,
     private val executor: Executor,
     private val operations: FileOperations = NioFileOperations(),
-) : WorkspaceBackend {
+) : WorkspacePort {
 
     private val atomicWriter = AtomicFileWriter(operations)
     private val backups = BackupManager(backupRoot, operations = operations)

@@ -5,33 +5,37 @@ import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
-import top.likoslupus.databench.client.session.WorkspaceSession
+import top.likoslupus.databench.client.render.toComponent
 import top.likoslupus.databench.client.theme.DataBenchTheme
 import top.likoslupus.databench.client.theme.UiMetrics
 import top.likoslupus.databench.client.widget.CodeEditorWidget
 import top.likoslupus.databench.client.widget.FlatButton
 import top.likoslupus.databench.client.widget.ProjectTree
 import top.likoslupus.databench.client.widget.TabStrip
-import top.likoslupus.databench.core.workspace.WorkspacePathRules
-import top.likoslupus.databench.core.workspace.model.EntryKind
-import top.likoslupus.databench.core.workspace.model.FileEntry
-import top.likoslupus.databench.core.workspace.model.WorkspaceError
-import top.likoslupus.databench.core.workspace.model.WorkspacePath
+import top.likoslupus.databench.core.document.DocumentId
+import top.likoslupus.databench.presentation.state.MessageSeverity
+import top.likoslupus.databench.presentation.state.UiMessage
+import top.likoslupus.databench.presentation.state.WorkbenchUiState
+import top.likoslupus.databench.presentation.state.WorkspaceUiState
+import top.likoslupus.databench.presentation.workbench.*
 
 class DataBenchScreen(
-    private val session: WorkspaceSession,
+    private val viewModel: WorkbenchViewModel,
 ) : Screen(Component.translatable("screen.databench.editor")) {
 
     private lateinit var tree: ProjectTree
     private lateinit var tabStrip: TabStrip
     private var editor: CodeEditorWidget? = null
+    private var editorId: DocumentId? = null
 
     private lateinit var newButton: FlatButton
     private lateinit var renameButton: FlatButton
     private lateinit var deleteButton: FlatButton
     private lateinit var saveButton: FlatButton
-    private lateinit var reloadButton: FlatButton
+    private lateinit var revertButton: FlatButton
     private lateinit var refreshButton: FlatButton
+
+    private var statusMessage: UiMessage? = null
 
     private val treeWidth = UiMetrics.TREE_DEFAULT_WIDTH
     private val treeX = UiMetrics.OUTER
@@ -47,20 +51,20 @@ class DataBenchScreen(
     private val treeY = tabsY + UiMetrics.HEADER_HEIGHT
 
     override fun init() {
+        editor = null
+        editorId = null
         tree = ProjectTree(
             x = treeX,
             y = treeY,
             width = treeWidth,
             height = (statusY - treeY).coerceAtLeast(20),
-            session = session,
+            state = { viewModel.state.project },
             font = font,
-            onOpen = ::openFile,
-            onRequestChildren = { path ->
-                session.requestChildren(path) { error ->
-                    if (error != null) session.statusMessage = describe(error)
-                }
-            },
-            onRenameRequested = ::requestRename,
+            onSelect = { path -> path?.let { viewModel.dispatch(WorkbenchIntent.SelectPath(it)) } },
+            onToggle = { path -> viewModel.dispatch(WorkbenchIntent.ToggleDirectory(path)) },
+            onOpen = { path -> viewModel.dispatch(WorkbenchIntent.OpenFile(path)) },
+            onScroll = { row -> viewModel.dispatch(WorkbenchIntent.ScrollTree(row)) },
+            onFocusRequested = { setInitialFocus(tree) },
             onDeleteRequested = ::requestDelete,
         )
         addRenderableWidget(tree)
@@ -70,30 +74,17 @@ class DataBenchScreen(
             y = tabsY,
             width = contentWidth,
             height = UiMetrics.TAB_HEIGHT,
-            session = session,
+            state = { viewModel.state },
             font = font,
-            onSelect = { index ->
-                session.activate(index)
-                minecraft.setScreen(DataBenchScreen(session))
-            },
-            onClose = ::requestCloseTab,
+            onSelect = { id -> viewModel.dispatch(WorkbenchIntent.ActivateDocument(id)) },
+            onClose = { id -> viewModel.dispatch(WorkbenchIntent.CloseDocument(id)) },
         )
         addRenderableWidget(tabStrip)
 
-        editor = session.activeTab?.let { tab ->
-            CodeEditorWidget(
-                x = contentX,
-                y = editorY,
-                width = contentWidth,
-                height = (statusY - editorY).coerceAtLeast(40),
-                session = tab.session,
-                font = font,
-                readOnly = tab.readOnly || !session.valid,
-            )
-        }?.also(::addRenderableWidget)
-
         createButtons()
+        syncEditorWidget()
         setInitialFocus(editor ?: tree)
+        processEffects()
     }
 
     private fun createButtons() {
@@ -129,34 +120,38 @@ class DataBenchScreen(
         x += 68
 
         saveButton = FlatButton(
-            x, toolbarY + 3, 48, 20,
-            Component.translatable("screen.databench.save"),
+            x, toolbarY + 3, 64, 20,
+            Component.translatable("screen.databench.save_all"),
             font,
-            onPress = ::saveActive,
+            onPress = { viewModel.dispatch(WorkbenchIntent.SaveAll) },
             centered = false,
             showBackground = false,
         ).also { addRenderableWidget(it) }
-        x += 52
+        x += 68
 
-        reloadButton = FlatButton(
-            x, toolbarY + 3, 58, 20,
-            Component.translatable("screen.databench.reload"),
-            font,
-            onPress = ::reloadActive,
-            centered = false,
-            showBackground = false,
-        ).also { addRenderableWidget(it) }
-        x += 64
-
-        refreshButton = FlatButton(
-            x, toolbarY + 3, 60, 20,
-            Component.translatable("screen.databench.refresh"),
+        revertButton = FlatButton(
+            x, toolbarY + 3, 68, 20,
+            Component.translatable("screen.databench.revert"),
             font,
             onPress = {
-                session.loadRoot { error ->
-                    if (error != null) session.statusMessage = describe(error)
+                activeDocumentId()?.let {
+                    viewModel.dispatch(
+                        WorkbenchIntent.RevertDocument(
+                            it
+                        )
+                    )
                 }
             },
+            centered = false,
+            showBackground = false,
+        ).also { addRenderableWidget(it) }
+        x += 72
+
+        refreshButton = FlatButton(
+            x, toolbarY + 3, 96, 20,
+            Component.translatable("screen.databench.refresh"),
+            font,
+            onPress = { viewModel.dispatch(WorkbenchIntent.RefreshWorkspace) },
             centered = false,
             showBackground = false,
         ).also { addRenderableWidget(it) }
@@ -164,112 +159,147 @@ class DataBenchScreen(
 
     override fun tick() {
         super.tick()
+        viewModel.syncEditorState()
+        syncEditorWidget()
         updateButtons()
+        processEffects()
+    }
+
+    private fun syncEditorWidget() {
+        val state = viewModel.state
+        val targetId = state.activeDocumentId
+        if (targetId == editorId && editor != null) {
+            editor?.readOnly = activeTab(state)?.readOnly ?: true
+            return
+        }
+        editor?.let(::removeWidget)
+        editor = null
+        editorId = targetId
+        val tab = activeTab(state) ?: return
+        val session = viewModel.activeEditor ?: return
+        lateinit var widget: CodeEditorWidget
+        widget = CodeEditorWidget(
+            x = contentX,
+            y = editorY,
+            width = contentWidth,
+            height = (statusY - editorY).coerceAtLeast(40),
+            session = session,
+            font = font,
+            onFocusRequested = { setInitialFocus(widget) },
+            readOnly = tab.readOnly || state.workspace is WorkspaceUiState.Invalidated,
+        )
+        editor = widget
+        addRenderableWidget(widget)
+        setInitialFocus(widget)
     }
 
     private fun updateButtons() {
-        editor?.readOnly = session.activeTab?.let { it.readOnly || !session.valid } ?: true
-        val tab = session.activeTab
-        val entry = selectedEntry()
-        val writable = tab != null && !tab.readOnly && session.valid
-        newButton.active = session.valid && writablePack() != null
-        renameButton.active = session.valid && entry?.kind == EntryKind.FILE &&
-                !entry.readOnly &&
-                WorkspacePathRules.validateRename(entry.path) == null
-        deleteButton.active = session.valid && entry?.kind == EntryKind.FILE &&
-                !entry.readOnly &&
-                WorkspacePathRules.validateDelete(entry.path) == null
-        saveButton.active = writable
-        reloadButton.active = tab != null && session.valid
-        refreshButton.active = session.valid
+        val state = viewModel.state
+        val actions = state.actions
+        newButton.active = actions.canCreateFile
+        renameButton.active = actions.canRename
+        deleteButton.active = actions.canDelete
+        saveButton.active = actions.canSaveAll
+        revertButton.active = actions.canRevert
+        refreshButton.active = actions.canRefresh
     }
 
-    private fun openFile(path: WorkspacePath) {
-        session.openFile(path) { error ->
-            if (error != null) {
-                showError(error)
-            } else {
-                minecraft.setScreen(DataBenchScreen(session))
+    private fun processEffects() {
+        viewModel.pollEffects().forEach(::handleEffect)
+    }
+
+    private fun handleEffect(effect: WorkbenchEffect) {
+        when (effect) {
+            is WorkbenchEffect.ShowMessage -> {
+                statusMessage = effect.message
+            }
+
+            is WorkbenchEffect.FocusDocument -> {
+                if (effect.documentId == editorId) {
+                    editor?.let(::setInitialFocus)
+                }
+            }
+
+            is WorkbenchEffect.RequestConfirmation -> {
+                showConfirmation(effect.request)
             }
         }
     }
 
-    private fun saveActive() {
-        session.saveActive { error ->
-            if (error != null) {
-                showError(error)
-            } else {
-                session.statusMessage = "Saved"
-            }
-        }
-    }
-
-    private fun reloadActive() {
-        val tab = session.activeTab ?: return
-        if (tab.session.isDirty) {
-            minecraft.setScreen(
-                ConfirmActionScreen(
-                    title = Component.translatable("screen.databench.reload"),
-                    message = Component.translatable("screen.databench.reload.confirm", tab.name),
-                    confirmLabel = Component.translatable("screen.databench.reload"),
-                    dangerous = true,
-                    onConfirm = {
-                        session.reloadActive { error ->
-                            if (error != null) showError(error) else minecraft.setScreen(
-                                DataBenchScreen(session)
-                            )
+    private fun showConfirmation(request: ConfirmationRequest) {
+        minecraft.setScreen(
+            ConfirmActionScreen(
+                title = request.title.toComponent(),
+                message = request.message.toComponent(),
+                confirmLabel = request.confirmLabel.toComponent(),
+                dangerous = request.dangerous,
+                onConfirm = {
+                    when (request.kind) {
+                        ConfirmationKind.CLOSE_DOCUMENT -> {
+                            request.documentId?.let {
+                                viewModel.dispatch(WorkbenchIntent.ConfirmCloseDocument(it))
+                            }
+                            returnToWorkbench()
                         }
-                    },
-                    onCancel = { minecraft.setScreen(DataBenchScreen(session)) },
-                )
+
+                        ConfirmationKind.REVERT_DOCUMENT -> {
+                            request.documentId?.let {
+                                viewModel.dispatch(WorkbenchIntent.ConfirmRevertDocument(it))
+                            }
+                            returnToWorkbench()
+                        }
+
+                        ConfirmationKind.CLOSE_WORKBENCH -> {
+                            viewModel.dispatch(WorkbenchIntent.DiscardAll)
+                            minecraft.execute { minecraft.setScreen(null) }
+                        }
+                    }
+                },
+                onCancel = { returnToWorkbench() },
             )
-        } else {
-            session.reloadActive { error ->
-                if (error != null) showError(error) else minecraft.setScreen(DataBenchScreen(session))
-            }
-        }
+        )
+    }
+
+    private fun returnToWorkbench() {
+        minecraft.execute { minecraft.setScreen(this) }
     }
 
     private fun requestNew() {
-        val pack = writablePack() ?: return
-        val initial = initialNewPath()
+        if (!viewModel.state.actions.canCreateFile) return
+        val pack = viewModel.writablePackId() ?: return
         minecraft.setScreen(
             PathInputScreen(
-                session = session,
                 mode = PathInputScreen.Mode.NEW,
-                packId = pack.path.packId,
-                initial = initial,
-                back = DataBenchScreen(session),
+                packId = pack,
+                initial = initialNewPath(),
+                back = this,
+                onSubmit = { raw, callback ->
+                    viewModel.createFile(pack, raw, callback)
+                },
             )
         )
     }
 
     private fun requestRename() {
-        val entry = selectedEntry()
-        if (entry == null || entry.kind != EntryKind.FILE ||
-            entry.readOnly || WorkspacePathRules.validateRename(entry.path) != null
-        ) {
-            return
-        }
+        if (!viewModel.state.actions.canRename) return
+        val entry = viewModel.selectedEntry() ?: return
         minecraft.setScreen(
             PathInputScreen(
-                session = session,
                 mode = PathInputScreen.Mode.RENAME,
                 packId = entry.path.packId,
                 initial = entry.path.relativeString(),
                 source = entry.path,
-                back = DataBenchScreen(session),
+                back = this,
+                onSubmit = { raw, callback ->
+                    viewModel.renameFile(entry.path, raw, callback)
+                },
             )
         )
     }
 
     private fun requestDelete() {
-        val entry = selectedEntry()
-        if (entry == null || entry.kind != EntryKind.FILE ||
-            entry.readOnly || WorkspacePathRules.validateDelete(entry.path) != null
-        ) {
-            return
-        }
+        if (!viewModel.state.actions.canDelete) return
+        val entry = viewModel.selectedEntry() ?: return
         minecraft.setScreen(
             ConfirmActionScreen(
                 title = Component.translatable("screen.databench.delete.title"),
@@ -280,64 +310,24 @@ class DataBenchScreen(
                 confirmLabel = Component.translatable("screen.databench.delete"),
                 dangerous = true,
                 onConfirm = {
-                    session.delete(entry.path) { error ->
-                        if (error != null) {
-                            showError(error)
-                        } else {
-                            minecraft.setScreen(DataBenchScreen(session))
-                        }
+                    viewModel.deleteFile(entry.path) { message ->
+                        if (message != null) statusMessage = message
                     }
+                    returnToWorkbench()
                 },
-                onCancel = { minecraft.setScreen(DataBenchScreen(session)) },
+                onCancel = { returnToWorkbench() },
             )
         )
     }
 
-    private fun requestCloseTab(index: Int) {
-        val tab = session.tabs.getOrNull(index) ?: return
-        if (!tab.session.isDirty) {
-            session.closeTab(index)
-            minecraft.setScreen(DataBenchScreen(session))
-            return
-        }
-        minecraft.setScreen(
-            ConfirmActionScreen(
-                title = Component.translatable("screen.databench.unsaved"),
-                message = Component.translatable("screen.databench.unsaved.message", tab.name),
-                confirmLabel = Component.translatable("screen.databench.unsaved.discard"),
-                dangerous = true,
-                onConfirm = {
-                    session.closeTab(index)
-                    minecraft.setScreen(DataBenchScreen(session))
-                },
-                onCancel = { minecraft.setScreen(DataBenchScreen(session)) },
-            )
-        )
-    }
+    private fun activeDocumentId(): DocumentId? =
+        viewModel.state.activeDocumentId
 
-    private fun selectedEntry(): FileEntry? =
-        session.selectedEntry()
-
-    private fun writablePack(): FileEntry? {
-        val selected = session.selectedEntry()
-        if (selected != null) {
-            val root = session.tree.entry(WorkspacePath.packRoot(selected.path.packId))
-            if (root != null && !root.readOnly) return root
-        }
-        session.activeTab?.let { tab ->
-            val root = session.tree.entry(WorkspacePath.packRoot(tab.path.packId))
-            if (root != null && !root.readOnly) return root
-        }
-        return session.tree.rows()
-                .asSequence()
-                .mapNotNull { it.path }
-                .filter { it.isPackRoot }
-                .mapNotNull(session.tree::entry)
-                .firstOrNull { !it.readOnly }
-    }
+    private fun activeTab(state: WorkbenchUiState) =
+        state.tabs.firstOrNull { it.documentId == state.activeDocumentId }
 
     private fun initialNewPath(): String {
-        val selected = session.selectedEntry()
+        val selected = viewModel.selectedEntry()
         if (selected != null) {
             val base = if (selected.isDirectory) selected.path.relative else selected.path.relative.dropLast(
                 1
@@ -351,33 +341,6 @@ class DataBenchScreen(
         }
         return "data/example/function/new.mcfunction"
     }
-
-    private fun showError(error: WorkspaceError) {
-        minecraft.setScreen(
-            WorkspaceMessageScreen(
-                title = Component.translatable("screen.databench.error"),
-                message = Component.literal(describe(error)),
-                back = DataBenchScreen(session),
-            )
-        )
-    }
-
-    private fun describe(error: WorkspaceError): String =
-        error.detail ?: when (error) {
-            is WorkspaceError.PathRejected -> "The path is not valid."
-            is WorkspaceError.NotFound -> "The file no longer exists."
-            is WorkspaceError.AlreadyExists -> "That path already exists."
-            is WorkspaceError.NotAFile -> "This is not an editable file."
-            is WorkspaceError.NotADirectory -> "That is not a directory."
-            is WorkspaceError.ReadOnly -> "This pack is read-only."
-            is WorkspaceError.TooLarge -> "The file is too large."
-            is WorkspaceError.InvalidUtf8 -> "The file is not valid UTF-8."
-            is WorkspaceError.PermissionDenied -> "Permission denied."
-            is WorkspaceError.InsufficientSpace -> "There is not enough disk space."
-            is WorkspaceError.Conflict -> "The file changed on disk."
-            is WorkspaceError.WorkspaceClosed -> "The workspace is no longer available."
-            is WorkspaceError.Io -> "The file operation failed."
-        }
 
     override fun extractBackground(
         extractor: GuiGraphicsExtractor,
@@ -413,6 +376,7 @@ class DataBenchScreen(
         partialTick: Float,
     ) {
         super.extractRenderState(extractor, mouseX, mouseY, partialTick)
+        val state = viewModel.state
 
         extractor.text(
             font,
@@ -429,7 +393,7 @@ class DataBenchScreen(
             DataBenchTheme.TEXT_DISABLED,
         )
 
-        if (session.tree.rows().size <= 1 && session.valid) {
+        if (state.workspace is WorkspaceUiState.Ready && state.project.rows.size <= 1) {
             extractor.text(
                 font,
                 Component.translatable("screen.databench.project.empty"),
@@ -439,30 +403,35 @@ class DataBenchScreen(
             )
         }
 
-        val tab = session.activeTab
-        if (tab != null) {
-            val path = tab.path.segments.joinToString("  >  ")
+        val active = activeTab(state)
+        if (active != null) {
+            val path = active.path.segments.joinToString("  >  ")
             val visible = font.plainSubstrByWidth(path, contentWidth - 8)
             extractor.text(font, visible, contentX, breadcrumbY + 4, DataBenchTheme.TEXT_MUTED)
         }
 
-        val status = if (!session.valid) {
-            Component.translatable("screen.databench.workspace.disconnected")
-        } else {
-            tab?.let { Component.literal(it.path.toString()) }
-                ?: Component.translatable("screen.databench.no_file")
+        val status = when {
+            state.workspace is WorkspaceUiState.Invalidated ->
+                Component.translatable("screen.databench.workspace.disconnected")
+
+            state.workspace is WorkspaceUiState.Failed ->
+                Component.literal("Workspace failed")
+
+            active != null -> Component.literal(active.path.toString())
+            else -> Component.translatable("screen.databench.no_file")
         }
         val statusText = font.plainSubstrByWidth(status.string, (width / 2).coerceAtLeast(1))
         extractor.text(font, statusText, UiMetrics.OUTER, statusY + 6, DataBenchTheme.TEXT_MUTED)
 
-        if (tab != null) {
-            val index = tab.session.controller.lineIndex()
-            val caret = tab.session.controller.selection.caret
+        val editorSession = viewModel.activeEditor
+        if (editorSession != null) {
+            val index = editorSession.controller.lineIndex()
+            val caret = editorSession.controller.selection.caret
             val line = index.lineOf(caret) + 1
             val column = index.columnOf(caret) + 1
-            val lineText = "Ln $line, Col $column"
-            val ro = if (tab.readOnly) "  RO" else ""
-            val suffix = "$lineText  UTF-8$ro"
+            val ro = if (active?.readOnly == true) "  RO" else ""
+            val busy = if (state.busy) "  Working" else ""
+            val suffix = "Ln $line, Col $column  UTF-8$ro$busy"
             extractor.text(
                 font,
                 suffix,
@@ -472,7 +441,7 @@ class DataBenchScreen(
             )
         }
 
-        if (tab == null) {
+        if (active == null) {
             extractor.centeredText(
                 font,
                 Component.translatable("screen.databench.no_file.hint"),
@@ -482,13 +451,17 @@ class DataBenchScreen(
             )
         }
 
-        session.statusMessage?.let { message ->
+        statusMessage?.let { message ->
             extractor.text(
                 font,
-                message,
+                message.toComponent(),
                 contentX,
                 height - UiMetrics.STATUS_HEIGHT - 2 - font.lineHeight,
-                DataBenchTheme.WARNING,
+                when (message.severity) {
+                    MessageSeverity.INFO -> DataBenchTheme.TEXT_MUTED
+                    MessageSeverity.WARNING -> DataBenchTheme.WARNING
+                    MessageSeverity.ERROR -> DataBenchTheme.ERROR
+                },
             )
         }
     }
@@ -496,12 +469,23 @@ class DataBenchScreen(
     override fun keyPressed(event: KeyEvent): Boolean {
         val control = event.modifiers() and GLFW.GLFW_MOD_CONTROL != 0
         val alt = event.modifiers() and GLFW.GLFW_MOD_ALT != 0
+        val shift = event.modifiers() and GLFW.GLFW_MOD_SHIFT != 0
+        if (shift && event.key() == GLFW.GLFW_KEY_F6) {
+            requestRename()
+            return true
+        }
         if (control && event.key() == GLFW.GLFW_KEY_S) {
-            saveActive()
+            viewModel.dispatch(WorkbenchIntent.SaveAll)
+            return true
+        }
+        if (event.key() == GLFW.GLFW_KEY_F5) {
+            viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
             return true
         }
         if (control && event.key() == GLFW.GLFW_KEY_W) {
-            session.activeIndex.takeIf { it >= 0 }?.let(::requestCloseTab)
+            activeDocumentId()?.let {
+                viewModel.dispatch(WorkbenchIntent.CloseDocument(it))
+            }
             return true
         }
         if (alt && event.key() == GLFW.GLFW_KEY_1) {
@@ -512,23 +496,11 @@ class DataBenchScreen(
     }
 
     override fun onClose() {
-        if (!session.hasDirtyTabs) {
-            super.onClose()
+        if (viewModel.state.tabs.any { it.dirty }) {
+            viewModel.requestCloseWorkbench()
             return
         }
-        minecraft.setScreen(
-            ConfirmActionScreen(
-                title = Component.translatable("screen.databench.unsaved"),
-                message = Component.translatable("screen.databench.unsaved.all"),
-                confirmLabel = Component.translatable("screen.databench.unsaved.discard_all"),
-                dangerous = true,
-                onConfirm = {
-                    session.discardAll()
-                    minecraft.setScreen(null)
-                },
-                onCancel = { minecraft.setScreen(DataBenchScreen(session)) },
-            )
-        )
+        super.onClose()
     }
 
     override fun isPauseScreen(): Boolean =

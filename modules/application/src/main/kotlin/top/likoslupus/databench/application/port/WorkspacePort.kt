@@ -1,9 +1,9 @@
-package top.likoslupus.databench.core.workspace
+package top.likoslupus.databench.application.port
 
 import top.likoslupus.databench.core.workspace.model.*
 import java.util.concurrent.CompletionStage
 
-interface WorkspaceBackend : AutoCloseable {
+interface WorkspacePort : AutoCloseable {
 
     fun listRoot(): CompletionStage<List<FileEntry>>
 

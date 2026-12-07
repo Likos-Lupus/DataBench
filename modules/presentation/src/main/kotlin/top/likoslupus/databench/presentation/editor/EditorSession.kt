@@ -1,13 +1,14 @@
-package top.likoslupus.databench.client.session
+package top.likoslupus.databench.presentation.editor
 
-import top.likoslupus.databench.client.input.MinecraftClipboard
+import top.likoslupus.databench.core.document.DocumentId
 import top.likoslupus.databench.core.document.EditorDocument
 import top.likoslupus.databench.core.editor.Clipboard
 import top.likoslupus.databench.core.editor.EditorController
+import top.likoslupus.databench.core.editor.EmptyClipboard
 
 class EditorSession(
     initialText: String = "",
-    clipboard: Clipboard = MinecraftClipboard(),
+    clipboard: Clipboard = EmptyClipboard,
 ) {
 
     var baselineText: String = initialText
@@ -23,6 +24,15 @@ class EditorSession(
 
     private var dirtyVersion: Long = -1L
     private var dirtyValue: Boolean = false
+
+    val documentId: DocumentId
+        get() = controller.document.id
+
+    val documentVersion: Long
+        get() = controller.document.version
+
+    val text: String
+        get() = controller.snapshot().text
 
     val isDirty: Boolean
         get() {

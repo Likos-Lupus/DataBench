@@ -1,17 +1,27 @@
 # ADR-0004: Project Layout and Module Boundaries
 
-- Status: Accepted / P1
+- Status: Accepted / P1; module set amended by ADR-0012 (P4)
 - Date: 2026-12-07
 - Related roadmap: P1, P2, P3, P4
 - Related ADRs: 0002, 0003, 0009
 
 ## Context
 
-The old roadmap created more than ten Gradle modules from the start and required explicit API mode in every module. Its goal—using compilation-unit boundaries to prevent architectural decay—is reasonable. However, creating many modules before the domain model and APIs have stabilized increases the complexity of build scripts, dependency graphs, test configuration, and published classpaths.
+The old roadmap created more than ten Gradle modules from the start and required explicit API mode
+in every module. Its goal—using compilation-unit boundaries to prevent architectural decay—is
+reasonable. However, creating many modules before the domain model and APIs have stabilized
+increases the complexity of build scripts, dependency graphs, test configuration, and published
+classpaths.
 
-Kotlin `internal` is scoped to a module/compilation unit, not a package. That does not mean the project needs a dozen Gradle subprojects on day one. Package-level rules, architecture tests, and a smaller number of projects can enforce boundaries initially.
+Kotlin `internal` is scoped to a module/compilation unit, not a package. That does not mean the
+project needs a dozen Gradle subprojects on day one. Package-level rules, architecture tests, and a
+smaller number of projects can enforce boundaries initially.
 
 ## Decision
+
+> P4 note: ADR-0012 adds `modules/application` and `modules/presentation`. The P1 decision to
+> start with three modules remains the historical starting point; the current module graph is
+> defined by ADR-0012.
 
 Start with three architecture modules and two Stonecutter Loader cells:
 
@@ -24,13 +34,17 @@ Start with three architecture modules and two Stonecutter Loader cells:
 - `26.1.2-neoforge`: the NeoForge entrypoint, metadata, and NeoForge adapters, built by
   `build.neoforge.gradle.kts`.
 
-The cells are build projects created by Stonecutter; they are not source-architecture modules.
-Their source sets point at `platform/fabric` and `platform/neoforge`, while shared code stays in
+The cells are build projects created by Stonecutter; they are not source-architecture modules. Their
+source sets point at `platform/fabric` and `platform/neoforge`, while shared code stays in
 `modules/`.
 
-Organize `core` internally by domain package rather than creating a Gradle subproject for each feature. Organize `common` into packages by context, such as Screen, Workspace, Language, and Runtime.
+Organize `core` internally by domain package rather than creating a Gradle subproject for each
+feature. Organize `common` into packages by context, such as Screen, Workspace, Language, and
+Runtime.
 
-Do not create `build-logic`, `application`, `protocol`, `paper`, `index`, `refactor`, or similar projects yet. Split them only when a concrete requirement appears and a compilation boundary provides a benefit.
+Do not create `build-logic`, `application`, `protocol`, `paper`, `index`, `refactor`, or similar
+projects yet. Split them only when a concrete requirement appears and a compilation boundary
+provides a benefit.
 
 ## Alternatives
 
@@ -38,13 +52,15 @@ Do not create `build-logic`, `application`, `protocol`, `paper`, `index`, `refac
 
 Advantages: Simple initial build.
 
-Disadvantages: Pure JVM code can accidentally depend on Minecraft; tests are difficult to run without the game.
+Disadvantages: Pure JVM code can accidentally depend on Minecraft; tests are difficult to run
+without the game.
 
 ### B. More Than Ten Gradle Modules (Not Adopted as the Initial Layout)
 
 Advantages: Strong compile-time boundaries and independently testable modules.
 
-Disadvantages: Fixes many APIs and dependencies before domain boundaries are validated, creating high maintenance costs.
+Disadvantages: Fixes many APIs and dependencies before domain boundaries are validated, creating
+high maintenance costs.
 
 ### C. Three Modules plus Two Loader Cells (Selected)
 
@@ -52,8 +68,8 @@ Advantages: Establishes a real boundary between pure JVM and Minecraft code; giv
 separate entrypoints and Stonecutter cells; manages internal domains through packages and test rules
 first.
 
-Disadvantages: Kotlin `internal` declarations inside `core` are visible to other packages in the same
-module, so architecture checks are needed to maintain boundaries. Stonecutter adds build-tool
+Disadvantages: Kotlin `internal` declarations inside `core` are visible to other packages in the
+same module, so architecture checks are needed to maintain boundaries. Stonecutter adds build-tool
 configuration that must be maintained alongside the source modules.
 
 ## Dependency Rules
@@ -82,11 +98,14 @@ modules/probe ──→ modules/common, modules/core   (P0 only)
 Consider splitting only when at least one of the following is true:
 
 1. A domain needs an independent pure JVM testing and reuse boundary.
-2. The domain has a stable, small public API and its internal implementation needs compile-time hiding.
+2. The domain has a stable, small public API and its internal implementation needs compile-time
+   hiding.
 3. Dependency checks show that the domain must be isolated from other domains.
 4. A module must be reusable by Paper, a CLI, or another product without loading Minecraft.
 
-A split must provide a package-migration checklist, new-module responsibilities, dependency direction, proof that tests remain equivalent before and after migration, and updated architecture checks.
+A split must provide a package-migration checklist, new-module responsibilities, dependency
+direction, proof that tests remain equivalent before and after migration, and updated architecture
+checks.
 
 ## Consequences
 

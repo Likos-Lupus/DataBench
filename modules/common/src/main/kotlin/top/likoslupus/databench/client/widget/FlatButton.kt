@@ -5,8 +5,10 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.narration.NarratedElementType
 import net.minecraft.client.gui.narration.NarrationElementOutput
+import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
+import org.lwjgl.glfw.GLFW
 import top.likoslupus.databench.client.theme.DataBenchTheme
 
 class FlatButton(
@@ -27,13 +29,30 @@ class FlatButton(
         onPress?.invoke()
     }
 
+    override fun keyPressed(event: KeyEvent): Boolean =
+        when {
+            !active -> false
+
+            event.key() == GLFW.GLFW_KEY_ENTER
+                    || event.key() == GLFW.GLFW_KEY_KP_ENTER
+                    || event.key() == GLFW.GLFW_KEY_SPACE
+                -> {
+                onPress?.invoke()
+                true
+            }
+
+            else -> false
+        }
+
     override fun extractWidgetRenderState(
         extractor: GuiGraphicsExtractor,
         mouseX: Int,
         mouseY: Int,
         partialTick: Float,
     ) {
-        if (!visible) return
+        if (!visible)
+            return
+
         val hovered = isHoveredOrFocused
         val background = when {
             !active -> DataBenchTheme.PANEL
@@ -42,10 +61,22 @@ class FlatButton(
             else -> DataBenchTheme.PANEL
         }
         if (showBackground || hovered) {
-            extractor.fill(x, y, x + width, y + height, background)
+            extractor.fill(
+                x,
+                y,
+                x + width,
+                y + height,
+                background
+            )
         }
         if (isFocused) {
-            extractor.outline(x, y, width, height, DataBenchTheme.ACCENT)
+            extractor.outline(
+                x,
+                y,
+                width,
+                height,
+                DataBenchTheme.ACCENT
+            )
         }
 
         val color = when {
@@ -53,11 +84,13 @@ class FlatButton(
             danger -> DataBenchTheme.ERROR
             else -> DataBenchTheme.TEXT
         }
+
         val textX = if (centered) {
             x + (width - font.width(message)) / 2
         } else {
             x + 6
         }
+
         extractor.text(
             font,
             message,

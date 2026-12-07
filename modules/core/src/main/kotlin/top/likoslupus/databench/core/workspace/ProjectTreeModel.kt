@@ -13,6 +13,7 @@ data class TreeRow(
     val isZip: Boolean,
     val expanded: Boolean,
     val loading: Boolean,
+    val problem: String? = null,
 )
 
 class ProjectTreeModel {
@@ -33,16 +34,13 @@ class ProjectTreeModel {
         private set
 
     fun setRoot(entries: List<FileEntry>) {
-        val previousExpanded = expandedPaths.toSet()
         nodes.clear()
-        expandedPaths.clear()
         root.children = sorted(entries).map { it.path }
-        entries.forEach { nodes[it.path] = Node(entry = it) }
-        previousExpanded.forEach { path ->
-            nodes[path]?.let {
-                it.expanded = true
-                expandedPaths += path
-            }
+        entries.forEach {
+            nodes[it.path] = Node(
+                entry = it,
+                expanded = it.path in expandedPaths,
+            )
         }
     }
 
@@ -59,7 +57,13 @@ class ProjectTreeModel {
         node.loaded = true
         node.loading = false
         newEntries.forEach {
-            nodes.putIfAbsent(it.path, Node(entry = it))
+            nodes.putIfAbsent(
+                it.path,
+                Node(
+                    entry = it,
+                    expanded = it.path in expandedPaths,
+                ),
+            )
             nodes[it.path]?.entry = it
         }
     }
@@ -113,7 +117,10 @@ class ProjectTreeModel {
                     nodes.remove(it)
                     expandedPaths.remove(it)
                 }
-        if (selectedPath == path || selectedPath?.let { isDescendant(it, path) } == true) {
+        if (
+            selectedPath == path
+            || selectedPath?.let { isDescendant(it, path) } == true
+        ) {
             selectedPath = null
         }
     }
@@ -137,6 +144,16 @@ class ProjectTreeModel {
     fun visiblePaths(): List<WorkspacePath> =
         rows().mapNotNull { it.path }
 
+    fun expandedPaths(): Set<WorkspacePath> =
+        expandedPaths.toSet()
+
+    fun loadedDirectories(): Set<WorkspacePath> =
+        nodes.entries
+                .filter { (_, node) ->
+                    node.loaded && node.entry?.isDirectory == true
+                }
+                .mapTo(LinkedHashSet()) { it.key }
+
     private fun appendRows(path: WorkspacePath, depth: Int, target: MutableList<TreeRow>) {
         val node = nodes[path] ?: return
         val entry = node.entry ?: return
@@ -149,6 +166,11 @@ class ProjectTreeModel {
             isZip = entry.isZip,
             expanded = node.expanded,
             loading = node.loading,
+            problem = when {
+                entry.metadataError != null -> "INVALID"
+                !entry.compatible -> "INCOMPATIBLE"
+                else -> null
+            },
         )
         if (entry.isDirectory && node.expanded) {
             if (node.loading) {

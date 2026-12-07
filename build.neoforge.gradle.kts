@@ -9,7 +9,11 @@ val modId = providers.gradleProperty("mod_id").get()
 val modVersion = providers.gradleProperty("mod_version").get()
 val minecraftVersion = libs.versions.minecraft.get()
 val javaVersion = libs.versions.java.get().toInt()
-val bundledModules = listOf(":modules:core")
+val bundledModules = listOf(
+    ":modules:core",
+    ":modules:application",
+    ":modules:presentation",
+)
 
 group = providers.gradleProperty("maven_group").get()
 version = "$modVersion+$minecraftVersion"

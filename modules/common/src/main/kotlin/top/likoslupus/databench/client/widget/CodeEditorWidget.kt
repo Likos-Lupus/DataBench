@@ -14,12 +14,12 @@ import org.lwjgl.glfw.GLFW
 import top.likoslupus.databench.client.input.ImeBridge
 import top.likoslupus.databench.client.input.MinecraftKeyAdapter
 import top.likoslupus.databench.client.render.FontMetricsCache
-import top.likoslupus.databench.client.session.EditorSession
 import top.likoslupus.databench.client.theme.DataBenchTheme
 import top.likoslupus.databench.core.document.LineIndex
 import top.likoslupus.databench.core.document.TextBoundaries
 import top.likoslupus.databench.core.editor.InsertKind
 import top.likoslupus.databench.core.editor.mutatesDocument
+import top.likoslupus.databench.presentation.editor.EditorSession
 import kotlin.math.abs
 
 class CodeEditorWidget(
@@ -29,6 +29,7 @@ class CodeEditorWidget(
     height: Int,
     private val session: EditorSession,
     private val font: Font,
+    private val onFocusRequested: () -> Unit = {},
     var readOnly: Boolean = false,
 ) : AbstractWidget(
     x,
@@ -157,6 +158,7 @@ class CodeEditorWidget(
             return false
 
         setFocused(true)
+        onFocusRequested()
         val index = session.controller.lineIndex()
         val offset = offsetAt(
             event.x(),

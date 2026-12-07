@@ -3,10 +3,11 @@
 DataBench is an in-game datapack editor for Minecraft. The MVP targets single-player worlds and
 Minecraft 26.1.2 on Fabric and NeoForge.
 
-The project currently has the P3 workspace: a shared document model and editor, a world datapack
+The project currently has the P4 architecture: a shared document model and editor, a world datapack
 file tree, directory-pack editing, read-only ZIP packs, tabs, safe file reads/writes, backup and
-conflict checks, and create/rename/delete operations. Language services and the Reload workflow are
-not implemented yet.
+conflict checks, create/rename/delete operations, modern `pack.mcmeta` handling, Save All, and
+Revert File. The workspace orchestration now lives in pure-JVM application and presentation modules.
+Language services and the Reload workflow are not implemented yet.
 
 ## Requirements
 
@@ -24,12 +25,14 @@ not implemented yet.
 Build both Loader cells and run the verification tasks:
 
 ```bash
-./gradlew clean test build
+./gradlew clean test build checkArchitecture
 ```
 
 ## Layout
 
-- `modules/core` — pure JVM document model and language tooling.
+- `modules/core` — pure JVM document model, workspace primitives, and version profiles.
+- `modules/application` — pure JVM workspace use cases and ports.
+- `modules/presentation` — pure JVM ViewModels, UI state, intents, and effects.
 - `modules/common` — shared Minecraft screens, input, and game adapters.
 - `platform/fabric` — Fabric entrypoint and metadata.
 - `platform/neoforge` — NeoForge entrypoint and metadata.
@@ -37,7 +40,8 @@ Build both Loader cells and run the verification tasks:
 
 ## Documentation
 
-- `ROADMAP.md` — phased delivery plan.
+- `PLAN.md` — phased delivery plan.
+- `DESIGN.md` — product and architecture design.
 - `docs/adr/` — architecture decisions.
 - `docs/REFERENCES.md` — version and reference record.
 

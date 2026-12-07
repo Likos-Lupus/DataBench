@@ -223,6 +223,9 @@ are testable without Minecraft; architecture checks enforce the new dependency g
 
 ## P4-02 — Fix 26.1.2 pack metadata parsing and templates
 
+- [x] Delivered: `PackFormat`, `MinecraftVersionProfile`, runtime codec parsing in `PackScanner`,
+  component descriptions, modern template, directory/ZIP/malformed fixtures.
+
 **Files to inspect/change**
 
 - `modules/common/.../workspace/minecraft/PackScanner.kt`
@@ -257,6 +260,9 @@ are testable without Minecraft; architecture checks enforce the new dependency g
 
 ## P4-03 — Correct file actions and add Save All
 
+- [x] Delivered: `SaveAllDocuments`/`RevertDocument` use cases, Save All on Ctrl+S, distinct Revert
+  File label and confirmation, per-file save outcomes, `databench.file.saveAll` action ID.
+
 **Files to inspect/change**
 
 - `WorkspaceSession.kt`
@@ -288,6 +294,9 @@ are testable without Minecraft; architecture checks enforce the new dependency g
 - No UI element calls the old ambiguous `reloadActive()` method.
 
 ## P4-04 — Introduce the Application layer
+
+- [x] Delivered: `modules/application` with `WorkspacePort`, use cases, templates, and fake-port
+  tests; `LocalWorkspaceBackend` implements the port.
 
 **New module:** `modules/application`
 
@@ -323,6 +332,9 @@ are testable without Minecraft; architecture checks enforce the new dependency g
 
 ## P4-05 — Introduce the Presentation layer and MVVM state model
 
+- [x] Delivered: `modules/presentation` with `WorkbenchViewModel`, immutable state, intents,
+  one-shot effects, generation invalidation, and ViewModel tests.
+
 **New module:** `modules/presentation`
 
 **Implementation steps**
@@ -347,6 +359,9 @@ are testable without Minecraft; architecture checks enforce the new dependency g
 - One-shot effects are not accidentally replayed on every render.
 
 ## P4-06 — Reduce DataBenchScreen to a View
+
+- [x] Delivered: Screen renders state and dispatches intents; widgets consume state and callbacks;
+  tabs share `EditorSession`; save/open/refresh no longer recreate the Screen.
 
 **Files to inspect/change**
 
@@ -381,6 +396,9 @@ are testable without Minecraft; architecture checks enforce the new dependency g
 
 ## P4-07 — Enforce architecture rules
 
+- [x] Delivered: module/package import checks, dependency-direction checks, root test wiring, CI
+  jobs, and verified negative probes.
+
 **Files**
 
 - `settings.gradle.kts`
@@ -409,14 +427,16 @@ are testable without Minecraft; architecture checks enforce the new dependency g
 
 ## P4-08 — P4 exit review
 
-- [ ] Run all pure-JVM tests.
-- [ ] Run architecture checks.
-- [ ] Build Fabric.
-- [ ] Build NeoForge.
-- [ ] Launch both loaders and verify the workbench still opens.
-- [ ] Verify Save All, Revert File, conflict handling, and modern pack discovery.
-- [ ] Update `DESIGN.md` only if a deliberate design decision changed.
-- [ ] Record the new architecture in an ADR.
+- [x] Run all pure-JVM tests. (`core` 62, `application` 10, `presentation` 8, `common` 17; all pass)
+- [x] Run architecture checks. (Negative import and reverse-dependency probes both fail as expected)
+- [x] Build Fabric.
+- [x] Build NeoForge.
+- [x] Launch both loaders and verify the workbench still opens.
+- [x] Verify Save All, Revert File, conflict handling, and modern pack discovery.
+- [x] Update `DESIGN.md` only if a deliberate design decision changed. (No change; ADR added
+  instead)
+- [x] Record the new architecture in an ADR.
+  (`docs/adr/0012-application-and-presentation-layers.md`)
 
 **P4 exit gate:** no P5 UI expansion begins until the View/ViewModel/Application boundaries are real
 and tested.

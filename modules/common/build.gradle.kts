@@ -24,6 +24,8 @@ dependencies {
     minecraft("com.mojang:minecraft:$minecraftVersion")
 
     api(project(":modules:core"))
+    api(project(":modules:application"))
+    api(project(":modules:presentation"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

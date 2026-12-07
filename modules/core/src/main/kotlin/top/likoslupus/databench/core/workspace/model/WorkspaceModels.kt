@@ -39,6 +39,7 @@ data class FileEntry(
     val lastModifiedMillis: Long = 0L,
     val description: String? = null,
     val compatible: Boolean = true,
+    val metadataError: String? = null,
 ) {
 
     val isDirectory: Boolean

@@ -9,22 +9,24 @@ import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
-import top.likoslupus.databench.client.session.WorkspaceSession
 import top.likoslupus.databench.client.theme.DataBenchTheme
 import top.likoslupus.databench.client.theme.UiMetrics
 import top.likoslupus.databench.core.workspace.TreeRow
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
+import top.likoslupus.databench.presentation.state.ProjectTreeUiState
 
 class ProjectTree(
     x: Int,
     y: Int,
     width: Int,
     height: Int,
-    private val session: WorkspaceSession,
+    private val state: () -> ProjectTreeUiState,
     private val font: Font,
+    private val onSelect: (WorkspacePath?) -> Unit,
+    private val onToggle: (WorkspacePath) -> Unit,
     private val onOpen: (WorkspacePath) -> Unit,
-    private val onRequestChildren: (WorkspacePath) -> Unit,
-    private val onRenameRequested: () -> Unit,
+    private val onScroll: (Int) -> Unit,
+    private val onFocusRequested: () -> Unit,
     private val onDeleteRequested: () -> Unit,
 ) : AbstractWidget(
     x,
@@ -42,29 +44,47 @@ class ProjectTree(
         mouseY: Int,
         partialTick: Float,
     ) {
-        extractor.fill(x, y, x + width, y + height, DataBenchTheme.PANEL)
-        val rows = rows()
+        extractor.fill(
+            x, y,
+            x + width, y + height,
+            DataBenchTheme.PANEL
+        )
+        val currentState = state()
+        val rows = currentState.rows
         val visible = visibleCount()
-        val maxScroll = (rows.size - visible).coerceAtLeast(0)
-        session.treeScrollRow = session.treeScrollRow.coerceIn(0, maxScroll)
-        val selected = session.tree.selectedPath
+        val scroll = currentState.scrollRow.coerceIn(0, (rows.size - visible).coerceAtLeast(0))
+        val selected = currentState.selectedPath
 
-        extractor.enableScissor(x, y, x + width, y + height)
-        val end = minOf(rows.size, session.treeScrollRow + visible)
-        for (index in session.treeScrollRow until end) {
+        extractor.enableScissor(
+            x, y,
+            x + width, y + height
+        )
+        val end = minOf(rows.size, scroll + visible)
+        for (index in scroll until end) {
             val row = rows[index]
-            val top = y + (index - session.treeScrollRow) * rowHeight
+            val top = y + (index - scroll) * rowHeight
             val isSelected = row.path != null && row.path == selected
             if (isSelected) {
-                extractor.fill(x, top, x + width, top + rowHeight, DataBenchTheme.SELECTION)
-                extractor.fill(x, top, x + 2, top + rowHeight, DataBenchTheme.ACCENT)
-            } else if (isMouseOver(mouseX.toDouble(), mouseY.toDouble()) && rowAt(
-                    mouseX.toDouble(),
-                    mouseY.toDouble(),
-                    rows
-                ) == index
+                extractor.fill(
+                    x,
+                    top,
+                    x + width,
+                    top + rowHeight,
+                    DataBenchTheme.SELECTION
+                )
+                extractor.fill(
+                    x, top,
+                    x + 2, top + rowHeight,
+                    DataBenchTheme.ACCENT
+                )
+            } else if (isMouseOver(mouseX.toDouble(), mouseY.toDouble()) &&
+                rowAt(mouseX.toDouble(), mouseY.toDouble(), rows) == index
             ) {
-                extractor.fill(x, top, x + width, top + rowHeight, DataBenchTheme.HOVER)
+                extractor.fill(
+                    x, top,
+                    x + width, top + rowHeight,
+                    DataBenchTheme.HOVER
+                )
             }
 
             val textColor = when {
@@ -75,18 +95,36 @@ class ProjectTree(
             val indent = x + 8 + row.depth * UiMetrics.TREE_INDENT
             if (row.isDirectory) {
                 val arrow = if (row.expanded) "v" else ">"
-                extractor.text(font, arrow, indent, top + 3, DataBenchTheme.TEXT_MUTED)
+                extractor.text(
+                    font,
+                    arrow,
+                    indent, top + 3,
+                    DataBenchTheme.TEXT_MUTED
+                )
             }
             val labelX = indent + 12
-            val suffix = when {
-                row.isZip -> "  ZIP / RO"
-                row.readOnly -> "  RO"
-                else -> ""
+            val suffix = buildString {
+                when {
+                    row.isZip -> append("  ZIP / RO")
+                    row.readOnly -> append("  RO")
+                }
+                row.problem?.let { append("  $it") }
             }
             val available = (x + width - labelX - 4).coerceAtLeast(1)
-            val label = font.plainSubstrByWidth(row.label, available - font.width(suffix))
-            extractor.text(font, label, labelX, top + 3, textColor)
-            if (suffix.isNotEmpty() && labelX + font.width(label) + font.width(suffix) <= x + width) {
+            val label = font.plainSubstrByWidth(
+                row.label,
+                available - font.width(suffix)
+            )
+            extractor.text(
+                font,
+                label,
+                labelX, top + 3,
+                textColor
+            )
+            if (
+                suffix.isNotEmpty()
+                && labelX + font.width(label) + font.width(suffix) <= x + width
+            ) {
                 extractor.text(
                     font,
                     suffix,
@@ -104,19 +142,18 @@ class ProjectTree(
             return false
 
         isFocused = true
+        onFocusRequested()
         val rows = rows()
         val index = rowAt(event.x(), event.y(), rows) ?: return true
         val row = rows[index]
         val path = row.path ?: return true
 
-        session.tree.select(path)
+        onSelect(path)
         if (row.isDirectory) {
             if (doubleClick || isOnChevron(event.x(), row.depth)) {
-                if (session.tree.toggle(path)) {
-                    onRequestChildren(path)
-                }
+                onToggle(path)
             }
-        } else {
+        } else if (doubleClick) {
             onOpen(path)
         }
         return true
@@ -124,7 +161,7 @@ class ProjectTree(
 
     override fun keyPressed(event: KeyEvent): Boolean {
         val rows = rows()
-        val current = rows.indexOfFirst { it.path != null && it.path == session.tree.selectedPath }
+        val current = rows.indexOfFirst { it.path != null && it.path == state().selectedPath }
         when (event.key()) {
             GLFW.GLFW_KEY_DOWN -> {
                 val next = if (current < 0) 1 else current + 1
@@ -141,8 +178,8 @@ class ProjectTree(
             GLFW.GLFW_KEY_RIGHT -> {
                 val row = rows.getOrNull(current) ?: return false
                 val path = row.path ?: return false
-                if (row.isDirectory) {
-                    if (session.tree.expand(path)) onRequestChildren(path)
+                if (row.isDirectory && !row.expanded) {
+                    onToggle(path)
                 }
                 return true
             }
@@ -151,9 +188,9 @@ class ProjectTree(
                 val row = rows.getOrNull(current) ?: return false
                 val path = row.path ?: return false
                 if (row.isDirectory && row.expanded) {
-                    session.tree.collapse(path)
+                    onToggle(path)
                 } else {
-                    path.parent()?.let { session.tree.select(it) }
+                    path.parent()?.let(onSelect)
                 }
                 return true
             }
@@ -162,15 +199,10 @@ class ProjectTree(
                 val row = rows.getOrNull(current) ?: return false
                 val path = row.path ?: return false
                 if (row.isDirectory) {
-                    if (session.tree.toggle(path)) onRequestChildren(path)
+                    if (!row.expanded) onToggle(path)
                 } else {
                     onOpen(path)
                 }
-                return true
-            }
-
-            GLFW.GLFW_KEY_F2 -> {
-                onRenameRequested()
                 return true
             }
 
@@ -189,18 +221,18 @@ class ProjectTree(
         scrollY: Double,
     ): Boolean {
         val max = (rows().size - visibleCount()).coerceAtLeast(0)
-        session.treeScrollRow = (session.treeScrollRow - scrollY.toInt() * 3).coerceIn(0, max)
+        onScroll((state().scrollRow - scrollY.toInt() * 3).coerceIn(0, max))
         return true
     }
 
     override fun updateWidgetNarration(output: NarrationElementOutput) {
         output.add(NarratedElementType.TITLE, message)
-        session.tree.selectedPath?.let {
+        state().selectedPath?.let {
             output.add(NarratedElementType.HINT, Component.literal(it.toString()))
         }
     }
 
-    private fun rows(): List<TreeRow> = session.tree.rows()
+    private fun rows(): List<TreeRow> = state().rows
 
     private fun visibleCount(): Int =
         (height / rowHeight).coerceAtLeast(1)
@@ -211,7 +243,7 @@ class ProjectTree(
         rows: List<TreeRow>,
     ): Int? {
         if (mouseX < x || mouseX >= x + width || mouseY < y || mouseY >= y + height) return null
-        val index = session.treeScrollRow + ((mouseY - y) / rowHeight).toInt()
+        val index = state().scrollRow + ((mouseY - y) / rowHeight).toInt()
         return index.takeIf { it in rows.indices }
     }
 
@@ -221,11 +253,12 @@ class ProjectTree(
     }
 
     private fun selectRow(rows: List<TreeRow>, index: Int) {
-        rows.getOrNull(index)?.path?.let { session.tree.select(it) }
-        if (index < session.treeScrollRow) {
-            session.treeScrollRow = index
-        } else if (index >= session.treeScrollRow + visibleCount()) {
-            session.treeScrollRow = index - visibleCount() + 1
+        rows.getOrNull(index)?.path?.let(onSelect)
+        val visible = visibleCount()
+        val scroll = state().scrollRow
+        when {
+            index < scroll -> onScroll(index)
+            index >= scroll + visible -> onScroll(index - visible + 1)
         }
     }
 

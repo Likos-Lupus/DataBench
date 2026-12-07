@@ -1,18 +1,27 @@
 package top.likoslupus.databench.bootstrap
 
 import net.minecraft.client.Minecraft
+import top.likoslupus.databench.application.usecase.*
+import top.likoslupus.databench.client.input.MinecraftClipboard
 import top.likoslupus.databench.client.screen.DataBenchScreen
 import top.likoslupus.databench.client.screen.WorkspaceUnavailableScreen
-import top.likoslupus.databench.client.session.WorkspaceSession
+import top.likoslupus.databench.presentation.state.WorkspaceUiState
+import top.likoslupus.databench.presentation.workbench.WorkbenchIntent
+import top.likoslupus.databench.presentation.workbench.WorkbenchUseCases
+import top.likoslupus.databench.presentation.workbench.WorkbenchViewModel
+import top.likoslupus.databench.workspace.minecraft.WorkspaceHandle
 import top.likoslupus.databench.workspace.minecraft.WorkspaceManager
 import top.likoslupus.databench.workspace.minecraft.WorkspaceOpenResult
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 object DataBenchBootstrap {
 
     private val initialized = AtomicBoolean(false)
     private var manager: WorkspaceManager? = null
-    private var workspaceSession: WorkspaceSession? = null
+    private var handle: WorkspaceHandle? = null
+    private var viewModel: WorkbenchViewModel? = null
+    private var generation: Long = 0L
 
     fun initialize() {
         if (initialized.compareAndSet(false, true)) {
@@ -21,10 +30,14 @@ object DataBenchBootstrap {
     }
 
     fun tick(minecraft: Minecraft) {
-        val session = workspaceSession ?: return
-        if (session.valid && !session.handle.isValid()) {
-            session.invalidate()
+        val current = viewModel ?: return
+        val workspace = current.state.workspace
+        if (workspace is WorkspaceUiState.Invalidated) return
+        val workspaceHandle = handle ?: return
+        if (!workspaceHandle.isValid() || !workspaceHandle.server.isRunning) {
+            current.invalidate()
             manager?.invalidate()
+            handle = null
         }
     }
 
@@ -34,17 +47,20 @@ object DataBenchBootstrap {
 
         when (val result = workspaceManager.open()) {
             is WorkspaceOpenResult.Available -> {
-                val session = workspaceSession
-                        ?.takeIf { it.handle === result.handle && it.valid }
-                    ?: WorkspaceSession(
-                        handle = result.handle,
-                        clientExecutor = java.util.concurrent.Executor { runnable ->
-                            minecraft.execute(runnable)
-                        },
-                    ).also {
-                        workspaceSession = it
-                        it.loadRoot()
+                val current = viewModel
+                val session = if (
+                    current != null &&
+                    handle === result.handle &&
+                    current.state.workspace !is WorkspaceUiState.Invalidated
+                ) {
+                    current
+                } else {
+                    createViewModel(minecraft, result.handle).also {
+                        viewModel = it
+                        handle = result.handle
+                        it.dispatch(WorkbenchIntent.RefreshWorkspace)
                     }
+                }
                 minecraft.setScreen(DataBenchScreen(session))
             }
 
@@ -66,22 +82,51 @@ object DataBenchBootstrap {
     }
 
     fun onWorldJoined() {
-        workspaceSession?.invalidate()
-        workspaceSession = null
+        viewModel?.invalidate()
+        viewModel = null
+        handle = null
         manager?.invalidate()
     }
 
     fun onWorldLeft() {
-        workspaceSession?.invalidate()
-        workspaceSession = null
+        viewModel?.invalidate()
+        viewModel = null
+        handle = null
         manager?.invalidate()
     }
 
     fun shutdown() {
-        workspaceSession?.invalidate()
-        workspaceSession = null
+        viewModel?.invalidate()
+        viewModel = null
+        handle = null
         manager?.shutdown()
         manager = null
+    }
+
+    private fun createViewModel(
+        minecraft: Minecraft,
+        workspaceHandle: WorkspaceHandle,
+    ): WorkbenchViewModel {
+        val port = workspaceHandle.backend
+        val listDataPacks = ListDataPacks(port)
+        val openDocument = OpenDocument(port)
+        val saveDocument = SaveDocument(port)
+        val useCases = WorkbenchUseCases(
+            refreshWorkspace = RefreshWorkspace(listDataPacks, port),
+            listDirectory = ListDirectory(port),
+            openDocument = openDocument,
+            revertDocument = RevertDocument(openDocument),
+            saveAllDocuments = SaveAllDocuments(saveDocument),
+            createFile = CreateFile(port),
+            renameFile = RenameFile(port),
+            deleteFile = DeleteFile(port),
+        )
+        return WorkbenchViewModel(
+            generation = ++generation,
+            clientExecutor = { runnable -> minecraft.execute(runnable) },
+            clipboard = MinecraftClipboard(minecraft),
+            useCases = useCases,
+        )
     }
 
 }

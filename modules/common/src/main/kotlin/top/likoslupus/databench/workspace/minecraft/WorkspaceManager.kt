@@ -2,8 +2,8 @@ package top.likoslupus.databench.workspace.minecraft
 
 import net.minecraft.client.Minecraft
 import net.minecraft.client.server.IntegratedServer
+import top.likoslupus.databench.application.port.WorkspacePort
 import top.likoslupus.databench.core.workspace.PathPolicy
-import top.likoslupus.databench.core.workspace.WorkspaceBackend
 import top.likoslupus.databench.core.workspace.model.WorkspaceError
 import top.likoslupus.databench.workspace.LocalWorkspaceBackend
 import java.nio.file.Files
@@ -19,7 +19,7 @@ class WorkspaceHandle internal constructor(
     val id: String,
     val server: IntegratedServer,
     val root: Path,
-    val backend: WorkspaceBackend,
+    val backend: WorkspacePort,
     val executor: ExecutorService,
 ) : AutoCloseable {
 
