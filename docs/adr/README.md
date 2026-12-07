@@ -1,0 +1,42 @@
+# DataBench Architecture Decision Records
+
+This directory records DataBench product, architecture, build, runtime, and release decisions.
+
+## Status Conventions
+
+- **Proposed**: A recommended approach awaiting project-lead approval or completion of the relevant
+  verification task.
+- **Accepted**: Approved; subsequent implementation must follow it.
+- **Superseded**: Replaced by a later ADR.
+- **Rejected**: Evaluated but not adopted.
+
+Do not delete ADRs or overwrite historical conclusions. When a decision changes, create a new ADR
+and mark the old ADR as Superseded.
+
+## ADR Index
+
+| ADR                                                  | Title                                | Current status     | Primary impact                                               |
+|:-----------------------------------------------------|:-------------------------------------|:-------------------|:-------------------------------------------------------------|
+| [0001](0001-product-scope-and-mvp.md)                | Product Scope and MVP Boundary       | Proposed           | Single-player first; no remote server in MVP                 |
+| [0002](0002-platform-topology.md)                    | Dual-Loader Platform Topology        | Accepted           | common + Fabric + NeoForge, with thin platform entrypoints   |
+| [0003](0003-build-toolchain-and-kotlin-runtime.md)   | Build Toolchain and Kotlin Runtime   | Accepted / P0      | JDK, Gradle, Kotlin, Stonecutter, and Loader versions        |
+| [0004](0004-project-layout-and-module-boundaries.md) | Project Layout and Module Boundaries | Accepted / P1      | Three modules plus two Loader cells                          |
+| [0005](0005-document-model-and-text-offsets.md)      | Document Model and Text Offsets      | Proposed           | UTF-16 offsets, Gap Buffer, single caret                     |
+| [0006](0006-minecraft-ui-and-input.md)               | Minecraft UI and Input               | Accepted / P0      | GuiGraphicsExtractor, IME, clipboard                         |
+| [0007](0007-workspace-and-file-safety.md)            | Workspace and File Safety            | Accepted / P0      | Current-world datapacks, path jail, atomic writes            |
+| [0008](0008-language-analysis.md)                    | Language Analysis Strategy           | Accepted / P0      | Brigadier, JSON CST, Codec                                   |
+| [0009](0009-threading-and-async.md)                  | Threading and Async Model            | Proposed           | UI/Server/worker boundaries; no default coroutine dependency |
+| [0010](0010-testing-and-release.md)                  | Testing, CI, and Release Gates       | Proposed           | Dual-Loader, data-safety, and end-to-end tests               |
+| [0011](0011-remote-and-paper-deferral.md)            | Deferring Remote Servers and Paper   | Proposed           | Remote protocol, Paper, LSP, etc. excluded from MVP          |
+
+## Decision Rules
+
+1. Changes that affect user-data safety, platform boundaries, runtime dependencies, or public
+   interfaces require an ADR.
+2. Every ADR must list context, alternatives, decision, consequences, and verification method.
+3. Before a P0 Gate passes, the related technical assumption must not be described as “verified.”
+4. If implementation deviates from an Accepted ADR, update the ADR or create a replacement ADR
+   first.
+5. A dependency-version update does not automatically require a new ADR. However, changes to the
+   Kotlin Runtime, Minecraft version, Loader topology, or major build-tool version must trigger an
+   evaluation of ADR-0003.

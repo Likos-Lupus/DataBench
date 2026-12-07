@@ -1,0 +1,10 @@
+{
+  "key.databench.open_editor": "打开 DataBench 编辑器",
+  "screen.databench.editor": "DataBench",
+  "screen.databench.editor.hint": "直接输入以编辑，按 Esc 关闭。",
+  "screen.databench.editor.status": "第 %s 行，第 %s 列",
+  "screen.databench.unsaved": "未保存的修改",
+  "screen.databench.unsaved.message": "要放弃当前文档吗？",
+  "screen.databench.unsaved.keep": "继续编辑",
+  "screen.databench.unsaved.discard": "放弃修改"
+}

@@ -1,0 +1,34 @@
+modLoader = "kotlinforforge"
+loaderVersion = "[6.5.0,)"
+license = "Apache-2.0"
+issueTrackerURL = "https://github.com/Likos-Lupus/DataBench/issues"
+
+[[mods]]
+modId = "databench"
+version = "${version}"
+displayName = "DataBench"
+description = '''
+An in-game datapack editor for Minecraft.
+'''
+logoFile = ""
+
+[[dependencies.databench]]
+modId = "neoforge"
+type = "required"
+versionRange = "[26.1.2,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.databench]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.1.2,26.2)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.databench]]
+modId = "kotlinforforge"
+type = "required"
+versionRange = "[6.5.0,)"
+ordering = "NONE"
+side = "CLIENT"

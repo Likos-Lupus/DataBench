@@ -1,0 +1,10 @@
+{
+  "key.databench.open_editor": "Open DataBench editor",
+  "screen.databench.editor": "DataBench",
+  "screen.databench.editor.hint": "Type to edit. Escape closes.",
+  "screen.databench.editor.status": "Line %s, Column %s",
+  "screen.databench.unsaved": "Unsaved changes",
+  "screen.databench.unsaved.message": "Discard the current document?",
+  "screen.databench.unsaved.keep": "Keep editing",
+  "screen.databench.unsaved.discard": "Discard changes"
+}

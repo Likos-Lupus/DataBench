@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "databench",
+  "version": "${version}",
+  "name": "DataBench",
+  "description": "An in-game datapack editor for Minecraft.",
+  "authors": [
+    "Likos Lupus"
+  ],
+  "license": "Apache-2.0",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "top.likoslupus.databench.fabric.DataBenchFabric"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~26.1.2",
+    "java": ">=25",
+    "fabric-api": "*",
+    "fabric-language-kotlin": ">=1.14.2"
+  }
+}
