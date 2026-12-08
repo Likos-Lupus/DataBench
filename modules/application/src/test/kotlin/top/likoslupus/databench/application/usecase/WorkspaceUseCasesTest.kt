@@ -189,6 +189,35 @@ class WorkspaceUseCasesTest {
     }
 
     @Test
+    fun createDataPackWritesModernMetadata() {
+        val port = FakeWorkspacePort()
+        val result = CreateDataPack(port)
+                .invoke("new_pack", "Example")
+                .toCompletableFuture()
+                .get()
+
+        assertInstanceOf(FileOperationResult.Created::class.java, result)
+        assertEquals(1, port.createdPacks.size)
+        val metadata = String(port.createdPacks.single().second, StandardCharsets.UTF_8)
+        val compact = metadata.replace(Regex("\\s+"), " ")
+        assertTrue(compact.contains("\"min_format\": [ 101, 1 ]"))
+        assertTrue(compact.contains("\"max_format\": [ 101, 1 ]"))
+        assertTrue(metadata.contains("\"description\": \"Example\""))
+    }
+
+    @Test
+    fun createDataPackRejectsInvalidNames() {
+        val port = FakeWorkspacePort()
+        val result = CreateDataPack(port)
+                .invoke("Bad Name", "")
+                .toCompletableFuture()
+                .get()
+
+        assertInstanceOf(FileOperationResult.Failure::class.java, result)
+        assertTrue(port.createdPacks.isEmpty())
+    }
+
+    @Test
     fun refreshReturnsRootLoadedDirectoriesAndErrors() {
         val port = FakeWorkspacePort()
         val data = path("data")
@@ -233,6 +262,7 @@ class WorkspaceUseCasesTest {
 
         val writes = ArrayList<Pair<WorkspacePath, ByteArray>>()
         val created = ArrayList<Pair<WorkspacePath, ByteArray>>()
+        val createdPacks = ArrayList<Pair<PackId, ByteArray>>()
         val reads = ArrayList<WorkspacePath>()
         val directoryEntries = HashMap<WorkspacePath, List<FileEntry>>()
         val listErrors = HashMap<WorkspacePath, WorkspaceError>()
@@ -301,6 +331,16 @@ class WorkspaceUseCasesTest {
                         "hash"
                     )
                 )
+            )
+        }
+
+        override fun createPack(
+            packId: PackId,
+            metadata: ByteArray,
+        ): CompletionStage<WriteResult> {
+            createdPacks += packId to metadata
+            return CompletableFuture.completedFuture(
+                WriteResult.Success(FileStamp.Present(1, 2, "hash"))
             )
         }
 

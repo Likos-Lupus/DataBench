@@ -2,8 +2,8 @@
 
 > **Document:** `PLAN.md`  
 > **Replaces:** `ROADMAP.md`  
-> **Status:** Proposed execution plan based on the supplied 2026-12-07 repository snapshot  
-> **Starting point:** P3 delivered; next work begins at P4  
+> **Status:** P5 delivered; next work begins at P6
+> **Starting point:** P5 delivered
 > **Design authority:** `DESIGN.md`
 
 ---
@@ -449,6 +449,10 @@ and tested.
 
 **Exit condition:** Users can navigate a stable multi-panel workbench using mouse and keyboard, and
 every visible operation routes through the Action System.
+
+**Status:** Implemented. Six-zone tool windows, action dispatch, configurable keymap, project
+filtering, tabs/splits, Problems/Output/Run panels, breadcrumbs, and settings persistence are in
+place. `test`, `build`, and `checkArchitecture` pass.
 
 ## P5-01 — Create the DataBench design system
 

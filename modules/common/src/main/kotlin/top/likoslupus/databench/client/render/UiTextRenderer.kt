@@ -5,7 +5,10 @@ import top.likoslupus.databench.presentation.state.UiMessage
 import top.likoslupus.databench.presentation.state.UiText
 
 fun UiText.toComponent(): Component =
-    Component.translatable(key, *args.toTypedArray())
+    when {
+        literal -> Component.literal(key)
+        else -> Component.translatable(key, *args.toTypedArray())
+    }
 
 fun UiMessage.toComponent(): Component {
     val base = text.toComponent()

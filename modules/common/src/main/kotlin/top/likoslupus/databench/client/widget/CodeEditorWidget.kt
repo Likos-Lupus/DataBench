@@ -14,7 +14,10 @@ import org.lwjgl.glfw.GLFW
 import top.likoslupus.databench.client.input.ImeBridge
 import top.likoslupus.databench.client.input.MinecraftKeyAdapter
 import top.likoslupus.databench.client.render.FontMetricsCache
+import top.likoslupus.databench.client.theme.ColorTokens
 import top.likoslupus.databench.client.theme.DataBenchTheme
+import top.likoslupus.databench.client.theme.TextRole
+import top.likoslupus.databench.client.theme.Typography
 import top.likoslupus.databench.core.document.LineIndex
 import top.likoslupus.databench.core.document.TextBoundaries
 import top.likoslupus.databench.core.editor.InsertKind
@@ -30,6 +33,7 @@ class CodeEditorWidget(
     private val session: EditorSession,
     private val font: Font,
     private val onFocusRequested: () -> Unit = {},
+    private val onContextMenu: (Int, Int) -> Unit = { _, _ -> },
     var readOnly: Boolean = false,
 ) : AbstractWidget(
     x,
@@ -43,6 +47,9 @@ class CodeEditorWidget(
     private val keyAdapter = MinecraftKeyAdapter(session.controller)
     private val ime = ImeBridge(session.controller)
 
+    val isImeComposing: Boolean
+        get() = ime.isActive
+
     private var dragging = false
     private var dragAnchor = 0
     private var lastClickTime = 0L
@@ -51,7 +58,7 @@ class CodeEditorWidget(
     private var lastClickY = 0.0
     private var clickCount = 0
 
-    private val lineHeight: Int get() = metrics.lineHeight + 2
+    private val lineHeight: Int get() = Typography.lineHeight(TextRole.CODE, metrics.lineHeight)
     private val contentTop: Int get() = y + 4
     private val contentBottom: Int get() = y + height - 4
     private val textLeft: Int get() = x + gutterWidth() + 4
@@ -154,6 +161,13 @@ class CodeEditorWidget(
     }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+            setFocused(true)
+            onFocusRequested()
+            onContextMenu(event.x().toInt(), event.y().toInt())
+            return true
+        }
+
         if (event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT)
             return false
 
@@ -481,7 +495,7 @@ class CodeEditorWidget(
         private const val BACKGROUND = DataBenchTheme.EDITOR_BACKGROUND
         private const val TOP_BAR = DataBenchTheme.PANEL
         private const val GUTTER_BACKGROUND = DataBenchTheme.GUTTER
-        private const val CURRENT_LINE = 0x402A3D52
+        private const val CURRENT_LINE = ColorTokens.CURRENT_LINE_OVERLAY
         private const val SELECTION = DataBenchTheme.TEXT_SELECTION
         private const val BORDER = DataBenchTheme.BORDER
         private const val TEXT_COLOR = DataBenchTheme.TEXT

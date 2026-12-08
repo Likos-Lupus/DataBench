@@ -9,13 +9,15 @@ import top.likoslupus.databench.core.editor.EmptyClipboard
 class EditorSession(
     initialText: String = "",
     clipboard: Clipboard = EmptyClipboard,
+    document: EditorDocument = EditorDocument(initialText),
+    baselineText: String = document.snapshot().text,
 ) {
 
-    var baselineText: String = initialText
+    var baselineText: String = baselineText
         private set
 
     val controller: EditorController = EditorController(
-        document = EditorDocument(initialText),
+        document = document,
         clipboard = clipboard,
     )
 
@@ -69,6 +71,20 @@ class EditorSession(
 
     fun discard() {
         reset()
+    }
+
+    companion object {
+
+        fun viewOf(
+            source: EditorSession,
+            clipboard: Clipboard = EmptyClipboard,
+        ): EditorSession =
+            EditorSession(
+                clipboard = clipboard,
+                document = source.controller.document,
+                baselineText = source.baselineText,
+            )
+
     }
 
 }

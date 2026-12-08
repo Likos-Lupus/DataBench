@@ -40,6 +40,8 @@ data class FileEntry(
     val description: String? = null,
     val compatible: Boolean = true,
     val metadataError: String? = null,
+    val supportedFormats: PackFormatRange? = null,
+    val enabled: Boolean? = null,
 ) {
 
     val isDirectory: Boolean

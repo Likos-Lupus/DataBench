@@ -1,0 +1,221 @@
+package top.likoslupus.databench.settings
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import top.likoslupus.databench.presentation.action.ActionId
+import top.likoslupus.databench.presentation.action.ActionRegistry
+import top.likoslupus.databench.presentation.keymap.KeyGesture
+import top.likoslupus.databench.presentation.keymap.KeymapConfig
+import top.likoslupus.databench.presentation.keymap.KeymapParser
+import top.likoslupus.databench.presentation.settings.WorkbenchSettings
+import top.likoslupus.databench.presentation.settings.WorkbenchSettingsStore
+import top.likoslupus.databench.presentation.workbench.*
+import top.likoslupus.databench.workspace.AtomicFileWriter
+import top.likoslupus.databench.workspace.NioFileOperations
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.Executor
+
+class JsonWorkbenchSettingsStore(
+    private val file: Path,
+    private val executor: Executor,
+) : WorkbenchSettingsStore {
+
+    private val writer = AtomicFileWriter(NioFileOperations())
+
+    override fun load(): WorkbenchSettings {
+        if (!Files.isRegularFile(file)) return WorkbenchSettings()
+        return try {
+            decode(JsonParser.parseString(Files.readString(file)).asJsonObject)
+        } catch (_: Exception) {
+            WorkbenchSettings()
+        }
+    }
+
+    override fun save(settings: WorkbenchSettings) {
+        val copy = settings.normalized()
+        executor.execute {
+            try {
+                val parent = file.parent
+                if (parent != null) Files.createDirectories(parent)
+                val json = encode(copy).toString().toByteArray(StandardCharsets.UTF_8)
+                writer.write(file, json, replace = true)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun encode(settings: WorkbenchSettings): JsonObject {
+        val root = JsonObject()
+        root.addProperty("version", 2)
+        root.add("layout", encodeLayout(settings.layout))
+        root.add("keymap", encodeKeymap(settings.keymap))
+        root.addProperty("editorSplitEnabled", settings.editorSplitEnabled)
+        root.addProperty("editorSplitFraction", settings.editorSplitFraction)
+        val recent = JsonArray()
+        settings.recentFiles.forEach(recent::add)
+        root.add("recentFiles", recent)
+        return root
+    }
+
+    private fun encodeLayout(layout: ToolWindowLayoutState): JsonObject =
+        JsonObject().apply {
+            val zones = JsonObject()
+            layout.zones.forEach { (zone, zoneLayout) ->
+                zones.add(zone.name, encodeZone(zoneLayout))
+            }
+            add("zones", zones)
+            addProperty("showStripeLabels", layout.showStripeLabels)
+            addProperty("navigationBar", layout.navigationBar.name)
+            addProperty("hiddenAll", layout.hiddenAll)
+            addProperty("sideSplitFraction", layout.sideSplitFraction)
+            val widths = JsonObject()
+            layout.stripeWidths.forEach { (anchor, width) ->
+                widths.addProperty(anchor.name, width)
+            }
+            add("stripeWidths", widths)
+        }
+
+    private fun encodeZone(layout: ZoneLayout): JsonObject =
+        JsonObject().apply {
+            val windows = JsonArray()
+            layout.windows.forEach { windows.add(it.key) }
+            add("windows", windows)
+            if (layout.open == null) {
+                add("open", JsonNull.INSTANCE)
+            } else {
+                addProperty("open", layout.open!!.key)
+            }
+            addProperty("pinned", layout.pinned)
+            addProperty("maximized", layout.maximized)
+            addProperty("fraction", layout.fraction)
+            addProperty("splitFraction", layout.splitFraction)
+        }
+
+    private fun encodeKeymap(keymap: KeymapConfig): JsonObject {
+        val bindings = JsonObject()
+        keymap.overrides.forEach { (action, gesture) ->
+            if (gesture == null) {
+                bindings.add(action.value, JsonNull.INSTANCE)
+            } else {
+                bindings.addProperty(action.value, KeymapParser.format(gesture))
+            }
+        }
+        return JsonObject().apply { add("bindings", bindings) }
+    }
+
+    private fun decode(root: JsonObject): WorkbenchSettings {
+        val defaults = WorkbenchSettings()
+        val layout = root.getAsJsonObject("layout")?.let { raw ->
+            val zones = raw.getAsJsonObject("zones")?.let { encoded ->
+                ToolWindowZone.entries.associateWith { zone ->
+                    decodeZone(
+                        encoded.getAsJsonObject(zone.name),
+                        defaults.layout.zone(zone)
+                    )
+                }
+            } ?: defaults.layout.zones
+            ToolWindowLayoutState(
+                zones = zones,
+                stripeWidths = raw.getAsJsonObject("stripeWidths")
+                        ?.entrySet()
+                        ?.mapNotNull { (key, value) ->
+                            val anchor = ToolWindowAnchor.entries.firstOrNull { it.name == key }
+                                ?: return@mapNotNull null
+                            val width = runCatching { value.asInt }.getOrNull()
+                                ?: return@mapNotNull null
+                            anchor to width
+                        }
+                        ?.toMap()
+                    ?: defaults.layout.stripeWidths,
+                showStripeLabels = raw.get("showStripeLabels")
+                        ?.takeIf { it.isJsonPrimitive }
+                        ?.asBoolean
+                    ?: defaults.layout.showStripeLabels,
+                navigationBar = raw.get("navigationBar")
+                        ?.takeIf { it.isJsonPrimitive }
+                        ?.asString
+                        ?.let { name -> NavigationBarPosition.entries.firstOrNull { it.name == name } }
+                    ?: defaults.layout.navigationBar,
+                hiddenAll = raw.get("hiddenAll")
+                        ?.takeIf { it.isJsonPrimitive }
+                        ?.asBoolean
+                    ?: defaults.layout.hiddenAll,
+            )
+        } ?: defaults.layout
+
+        val keymap = root.getAsJsonObject("keymap")
+                ?.getAsJsonObject("bindings")
+                ?.let(::decodeKeymap)
+            ?: defaults.keymap
+
+        val recent = root.getAsJsonArray("recentFiles")
+                ?.mapNotNull { element -> runCatching { element.asString }.getOrNull() }
+            ?: emptyList()
+
+        return WorkbenchSettings(
+            layout = layout,
+            keymap = keymap,
+            editorSplitEnabled = root.get("editorSplitEnabled")
+                    ?.takeIf { it.isJsonPrimitive }
+                    ?.asBoolean
+                ?: defaults.editorSplitEnabled,
+            editorSplitFraction = root.get("editorSplitFraction")
+                    ?.takeIf { it.isJsonPrimitive }
+                    ?.asDouble
+                ?: defaults.editorSplitFraction,
+            recentFiles = recent,
+        ).normalized()
+    }
+
+    private fun decodeZone(raw: JsonObject?, fallback: ZoneLayout): ZoneLayout {
+        if (raw == null) return fallback
+        val windows = raw.getAsJsonArray("windows")
+                ?.mapNotNull { element ->
+                    runCatching { element.asString }.getOrNull()
+                            ?.let { key -> ToolWindowId.entries.firstOrNull { it.key == key } }
+                }
+                ?.distinct()
+            ?: fallback.windows
+        val open = when {
+            !raw.has("open") -> fallback.open
+            raw.get("open").isJsonNull -> null
+            else -> raw.get("open")
+                    .takeIf { it.isJsonPrimitive }
+                    ?.asString
+                    ?.let { key -> ToolWindowId.entries.firstOrNull { it.key == key } }
+        }?.takeIf { it in windows }
+        return ZoneLayout(
+            windows = windows,
+            open = open,
+            pinned = raw.get("pinned")?.takeIf { it.isJsonPrimitive }?.asBoolean
+                ?: fallback.pinned,
+            maximized = raw.get("maximized")?.takeIf { it.isJsonPrimitive }?.asBoolean
+                ?: fallback.maximized,
+            fraction = raw.get("fraction")?.takeIf { it.isJsonPrimitive }?.asDouble
+                ?: fallback.fraction,
+            splitFraction = raw.get("splitFraction")?.takeIf { it.isJsonPrimitive }?.asDouble
+                ?: fallback.splitFraction,
+        ).normalized()
+    }
+
+    private fun decodeKeymap(raw: JsonObject): KeymapConfig {
+        val overrides = LinkedHashMap<ActionId, KeyGesture?>()
+        raw.entrySet().forEach { (key, value) ->
+            val action = ActionId(key)
+            if (ActionRegistry.get(action) == null) return@forEach
+            if (value.isJsonNull) {
+                overrides[action] = null
+            } else {
+                runCatching { value.asString }.getOrNull()
+                        ?.let(KeymapParser::parse)
+                        ?.let { overrides[action] = it }
+            }
+        }
+        return KeymapConfig(overrides)
+    }
+
+}

@@ -58,6 +58,26 @@ class LocalWorkspaceBackendTest {
     }
 
     @Test
+    fun createsDataPackWithMetadata() {
+        val backend = backend()
+        val id = PackId.parse("new_pack")!!
+        val metadata = /* language=JSON */ """{"pack":{"description":"Test","min_format":[101,1],"max_format":[101,1]}}"""
+                .toByteArray()
+
+        val result = backend.createPack(id, metadata).value()
+
+        assertInstanceOf(WriteResult.Success::class.java, result)
+        assertEquals(
+            String(metadata),
+            Files.readString(root.resolve("new_pack/pack.mcmeta")),
+        )
+        assertInstanceOf(
+            WriteResult.Conflict::class.java,
+            backend.createPack(id, metadata).value(),
+        )
+    }
+
+    @Test
     fun rejectsStaleStampsWithoutChangingTheFile() {
         val backend = backend()
         val path = WorkspacePath.parse(packId, "data/example/function/tick.mcfunction")!!

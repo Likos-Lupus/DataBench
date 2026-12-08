@@ -23,7 +23,11 @@ class PathInputScreen(
     private val onSubmit: (String, (UiMessage?) -> Unit) -> Unit,
 ) : Screen(
     Component.translatable(
-        if (mode == Mode.NEW) "screen.databench.new_file" else "screen.databench.rename"
+        when (mode) {
+            Mode.NEW -> "screen.databench.new_file"
+            Mode.RENAME -> "screen.databench.rename"
+            Mode.MOVE -> "screen.databench.move"
+        }
     )
 ) {
 
@@ -31,6 +35,7 @@ class PathInputScreen(
 
         NEW,
         RENAME,
+        MOVE,
 
     }
 
@@ -154,15 +159,19 @@ class PathInputScreen(
         }
 
     private fun submit() {
-        if (pending) return
+        if (pending)
+            return
+
         val raw = editBox.value.trim()
         if (raw.isEmpty()) {
             errorMessage = UiMessage(UiText("screen.databench.path_required"))
             return
         }
-        if (mode == Mode.RENAME && source == null) {
+
+        if (mode != Mode.NEW && source == null) {
             return
         }
+
         pending = true
         editBox.active = false
         onSubmit(raw) { message ->

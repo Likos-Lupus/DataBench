@@ -1,18 +1,22 @@
 package top.likoslupus.databench.client.screen
 
 import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
+import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
+import top.likoslupus.databench.client.input.MinecraftShortcutAdapter
 import top.likoslupus.databench.client.render.toComponent
-import top.likoslupus.databench.client.theme.DataBenchTheme
-import top.likoslupus.databench.client.theme.UiMetrics
-import top.likoslupus.databench.client.widget.CodeEditorWidget
-import top.likoslupus.databench.client.widget.FlatButton
-import top.likoslupus.databench.client.widget.ProjectTree
-import top.likoslupus.databench.client.widget.TabStrip
+import top.likoslupus.databench.client.theme.ColorTokens
+import top.likoslupus.databench.client.theme.SizeTokens
+import top.likoslupus.databench.client.theme.SpacingTokens
+import top.likoslupus.databench.client.theme.ThemePreviewScreen
+import top.likoslupus.databench.client.widget.*
 import top.likoslupus.databench.core.document.DocumentId
+import top.likoslupus.databench.presentation.action.ActionIds
+import top.likoslupus.databench.presentation.action.ActionScope
 import top.likoslupus.databench.presentation.state.MessageSeverity
 import top.likoslupus.databench.presentation.state.UiMessage
 import top.likoslupus.databench.presentation.state.WorkbenchUiState
@@ -20,210 +24,377 @@ import top.likoslupus.databench.presentation.state.WorkspaceUiState
 import top.likoslupus.databench.presentation.workbench.*
 
 class DataBenchScreen(
-    private val viewModel: WorkbenchViewModel,
+    internal val viewModel: WorkbenchViewModel,
 ) : Screen(Component.translatable("screen.databench.editor")) {
 
-    private lateinit var tree: ProjectTree
-    private lateinit var tabStrip: TabStrip
-    private var editor: CodeEditorWidget? = null
-    private var editorId: DocumentId? = null
-
-    private lateinit var newButton: FlatButton
-    private lateinit var renameButton: FlatButton
-    private lateinit var deleteButton: FlatButton
-    private lateinit var saveButton: FlatButton
-    private lateinit var revertButton: FlatButton
-    private lateinit var refreshButton: FlatButton
-
+    private lateinit var chrome: WorkbenchChrome
+    private var projectTree: ProjectTree? = null
+    private var projectFilter: EditBox? = null
+    private lateinit var editorHost: WorkbenchEditorHost
+    private val toolLists = HashMap<ToolWindowZone, Pair<ToolWindowId, ToolWindowList>>()
+    private val popups = ArrayList<PopupMenu>()
     private var statusMessage: UiMessage? = null
-
-    private val treeWidth = UiMetrics.TREE_DEFAULT_WIDTH
-    private val treeX = UiMetrics.OUTER
-    private val contentX = treeX + treeWidth + UiMetrics.OUTER
-    private val contentWidth: Int
-        get() = (width - contentX - UiMetrics.OUTER).coerceAtLeast(80)
-    private val toolbarY = 0
-    private val tabsY = UiMetrics.TOOLBAR_HEIGHT
-    private val breadcrumbY = tabsY + UiMetrics.TAB_HEIGHT
-    private val editorY = breadcrumbY + 18
-    private val statusY: Int
-        get() = height - UiMetrics.STATUS_HEIGHT
-    private val treeY = tabsY + UiMetrics.HEADER_HEIGHT
+    private var lastShiftPress: Long = 0L
+    private var lastCaretDocument: DocumentId? = null
+    private var lastCaretOffset: Int = -1
+    private var pendingFocus: DocumentId? = null
 
     override fun init() {
-        editor = null
-        editorId = null
-        tree = ProjectTree(
-            x = treeX,
+        clearWidgets()
+        popups.clear()
+        projectTree = null
+        projectFilter = null
+        toolLists.clear()
+
+        chrome = WorkbenchChrome(
+            x = 0,
+            y = 0,
+            width = width,
+            height = height,
+            state = { viewModel.state },
+            breadcrumbs = { WorkbenchContentBuilder.breadcrumbs(viewModel.state) },
+            font = font,
+            onAction = { viewModel.performAction(it) },
+            onToolWindow = { id ->
+                viewModel.dispatch(
+                    if (viewModel.state.layout.isVisible(id)) WorkbenchIntent.HideToolWindow(id)
+                    else WorkbenchIntent.ShowToolWindow(id)
+                )
+            },
+            onHideZone = { viewModel.dispatch(WorkbenchIntent.HideToolWindowZone(it)) },
+            onToggleMaximized = { viewModel.dispatch(WorkbenchIntent.ToggleToolWindowMaximized(it)) },
+            onTogglePin = { viewModel.dispatch(WorkbenchIntent.ToggleToolWindowPin(it)) },
+            onSetFraction = { zone, fraction ->
+                viewModel.dispatch(WorkbenchIntent.SetZoneFraction(zone, fraction))
+            },
+            onSetSplitFraction = { zone, fraction ->
+                viewModel.dispatch(WorkbenchIntent.SetZoneSplitFraction(zone, fraction))
+            },
+            onSetSideSplitFraction = { fraction ->
+                viewModel.dispatch(WorkbenchIntent.SetSideSplitFraction(fraction))
+            },
+            onStripeMenu = ::showStripeMenu,
+            onBreadcrumb = ::openBreadcrumb,
+            onMainMenu = ::showMainMenu,
+        )
+        addRenderableOnly(chrome)
+        editorHost = WorkbenchEditorHost(
+            viewModel = viewModel,
+            font = font,
+            addWidget = { addRenderableWidget(it) },
+            removeWidget = { removeWidget(it) },
+            requestFocus = { setInitialFocus(it) },
+            onTabContext = ::showTabContext,
+            onTabOverflow = ::showTabOverflow,
+            onEditorContext = ::showEditorContext,
+        )
+        syncLayout()
+        setInitialFocus(
+            editorHost.editor(viewModel.state.activeGroup)
+                ?: projectTree
+                ?: chrome
+        )
+        processEffects()
+    }
+
+    override fun tick() {
+        super.tick()
+        viewModel.syncEditorState()
+        val activeEditor = viewModel.activeEditor
+        val activeId = viewModel.state.activeDocumentId
+        val caret = activeEditor?.controller?.selection?.caret
+        if (caret != null && (activeId != lastCaretDocument || caret != lastCaretOffset)) {
+            lastCaretDocument = activeId
+            lastCaretOffset = caret
+            viewModel.refreshStatus()
+        }
+        processEffects()
+        syncLayout()
+        pendingFocus?.let { documentId ->
+            val group = viewModel.state.activeGroup
+            val editor = editorHost.editor(group)
+            if (editor != null && editorHost.editorDocument(group) == documentId) {
+                setInitialFocus(editor)
+                pendingFocus = null
+            }
+        }
+        updateFocusDocument()
+    }
+
+    override fun resize(width: Int, height: Int) {
+        super.resize(width, height)
+        if (::chrome.isInitialized) {
+            syncLayout()
+        }
+    }
+
+    private fun syncLayout() {
+        chrome.setWidth(width)
+        chrome.setHeight(height)
+        val state = viewModel.state
+        val rects = chrome.rects()
+
+        editorHost.sync(rects.editor, state)
+
+        syncProject(rects, state)
+        syncZoneLists(rects, state)
+    }
+
+    private fun syncProject(rects: WorkbenchRects, state: WorkbenchUiState) {
+        val projectZone = rects.zone(ToolWindowZone.LEFT_TOP)
+        val projectOpen = state.layout.zone(ToolWindowZone.LEFT_TOP).open == ToolWindowId.PROJECT
+        if (projectZone == null || !projectOpen) {
+            projectTree?.let(::removeWidget)
+            projectFilter?.let(::removeWidget)
+            projectTree = null
+            projectFilter = null
+            return
+        }
+        val rect = projectZone.content
+        val filterY = rect.y + SpacingTokens.XS
+
+        val filter = projectFilter ?: EditBox(
+            font,
+            rect.x + SpacingTokens.S,
+            filterY,
+            (rect.width - SpacingTokens.L).coerceAtLeast(40),
+            14,
+            Component.translatable("screen.databench.project.filter"),
+        ).also { box ->
+            box.setMaxLength(120)
+            box.isBordered = false
+            box.setTextColor(ColorTokens.TEXT_PRIMARY)
+            box.setHint(Component.translatable("screen.databench.project.filter"))
+            box.setResponder {
+                viewModel.dispatch(WorkbenchIntent.SetProjectFilter(it))
+            }
+            addRenderableWidget(box)
+        }
+        if (filter.value != state.project.filter) filter.value = state.project.filter
+        projectFilter = filter
+        filter.x = rect.x + SpacingTokens.S
+        filter.y = filterY
+        filter.setWidth((rect.width - SpacingTokens.L).coerceAtLeast(40))
+        filter.setHeight(14)
+
+        val treeY = filterY + 18
+        val tree = projectTree ?: ProjectTree(
+            x = rect.x,
             y = treeY,
-            width = treeWidth,
-            height = (statusY - treeY).coerceAtLeast(20),
+            width = rect.width,
+            height = (rect.bottom - treeY).coerceAtLeast(1),
             state = { viewModel.state.project },
             font = font,
             onSelect = { path -> path?.let { viewModel.dispatch(WorkbenchIntent.SelectPath(it)) } },
             onToggle = { path -> viewModel.dispatch(WorkbenchIntent.ToggleDirectory(path)) },
             onOpen = { path -> viewModel.dispatch(WorkbenchIntent.OpenFile(path)) },
             onScroll = { row -> viewModel.dispatch(WorkbenchIntent.ScrollTree(row)) },
-            onFocusRequested = { setInitialFocus(tree) },
-            onDeleteRequested = ::requestDelete,
-        )
-        addRenderableWidget(tree)
-
-        tabStrip = TabStrip(
-            x = contentX,
-            y = tabsY,
-            width = contentWidth,
-            height = UiMetrics.TAB_HEIGHT,
-            state = { viewModel.state },
-            font = font,
-            onSelect = { id -> viewModel.dispatch(WorkbenchIntent.ActivateDocument(id)) },
-            onClose = { id -> viewModel.dispatch(WorkbenchIntent.CloseDocument(id)) },
-        )
-        addRenderableWidget(tabStrip)
-
-        createButtons()
-        syncEditorWidget()
-        setInitialFocus(editor ?: tree)
-        processEffects()
-    }
-
-    private fun createButtons() {
-        var x = UiMetrics.OUTER
-        newButton = FlatButton(
-            x, toolbarY + 3, 52, 20,
-            Component.translatable("screen.databench.new_file"),
-            font,
-            onPress = ::requestNew,
-            centered = false,
-            showBackground = false,
-        ).also { addRenderableWidget(it) }
-        x += 56
-
-        renameButton = FlatButton(
-            x, toolbarY + 3, 64, 20,
-            Component.translatable("screen.databench.rename"),
-            font,
-            onPress = ::requestRename,
-            centered = false,
-            showBackground = false,
-        ).also { addRenderableWidget(it) }
-        x += 68
-
-        deleteButton = FlatButton(
-            x, toolbarY + 3, 56, 20,
-            Component.translatable("screen.databench.delete"),
-            font,
-            onPress = ::requestDelete,
-            centered = false,
-            showBackground = false,
-        ).also { addRenderableWidget(it) }
-        x += 68
-
-        saveButton = FlatButton(
-            x, toolbarY + 3, 64, 20,
-            Component.translatable("screen.databench.save_all"),
-            font,
-            onPress = { viewModel.dispatch(WorkbenchIntent.SaveAll) },
-            centered = false,
-            showBackground = false,
-        ).also { addRenderableWidget(it) }
-        x += 68
-
-        revertButton = FlatButton(
-            x, toolbarY + 3, 68, 20,
-            Component.translatable("screen.databench.revert"),
-            font,
-            onPress = {
-                activeDocumentId()?.let {
-                    viewModel.dispatch(
-                        WorkbenchIntent.RevertDocument(
-                            it
-                        )
-                    )
+            onFocusRequested = { setInitialFocus(projectTree ?: chrome) },
+            onDeleteRequested = {
+                viewModel.selectedEntry()?.path?.let { path ->
+                    viewModel.dispatch(WorkbenchIntent.SelectPath(path))
+                    viewModel.performAction(ActionIds.FILE_DELETE)
                 }
             },
-            centered = false,
-            showBackground = false,
-        ).also { addRenderableWidget(it) }
-        x += 72
-
-        refreshButton = FlatButton(
-            x, toolbarY + 3, 96, 20,
-            Component.translatable("screen.databench.refresh"),
-            font,
-            onPress = { viewModel.dispatch(WorkbenchIntent.RefreshWorkspace) },
-            centered = false,
-            showBackground = false,
-        ).also { addRenderableWidget(it) }
+            onContextMenu = ::showProjectContext,
+        ).also(::addRenderableWidget)
+        projectTree = tree
+        tree.x = rect.x
+        tree.y = treeY
+        tree.setWidth(rect.width)
+        tree.setHeight((rect.bottom - treeY).coerceAtLeast(1))
     }
 
-    override fun tick() {
-        super.tick()
-        viewModel.syncEditorState()
-        syncEditorWidget()
-        updateButtons()
-        processEffects()
+    private fun syncZoneLists(rects: WorkbenchRects, state: WorkbenchUiState) {
+        val live = HashSet<ToolWindowZone>()
+        rects.zones.forEach { (zone, zoneRects) ->
+            val layout = state.layout.zone(zone)
+            val active = layout.open ?: return@forEach
+            if (active == ToolWindowId.PROJECT) return@forEach
+            live += zone
+            val content = zoneRects.content
+            val existing = toolLists[zone]
+            if (existing != null && existing.first == active) {
+                existing.second.x = content.x
+                existing.second.y = content.y
+                existing.second.setWidth(content.width)
+                existing.second.setHeight(content.height.coerceAtLeast(1))
+                return@forEach
+            }
+            existing?.second?.let(::removeWidget)
+            val list = ToolWindowList(
+                x = content.x,
+                y = content.y,
+                width = content.width,
+                height = content.height.coerceAtLeast(1),
+                rowsProvider = { WorkbenchContentBuilder.contentRows(active, viewModel.state) },
+                emptyText = WorkbenchContentBuilder.emptyText(active),
+                font = font,
+                onActivate = { row ->
+                    row.id?.let { viewModel.dispatch(WorkbenchIntent.OpenProblem(it)) }
+                    row.actionId?.let { viewModel.performAction(it) }
+                },
+            )
+            toolLists[zone] = active to list
+            addRenderableWidget(list)
+        }
+        toolLists.keys.filter { it !in live }.toList().forEach { zone ->
+            toolLists.remove(zone)?.second?.let(::removeWidget)
+        }
     }
 
-    private fun syncEditorWidget() {
-        val state = viewModel.state
-        val targetId = state.activeDocumentId
-        if (targetId == editorId && editor != null) {
-            editor?.readOnly = activeTab(state)?.readOnly ?: true
+    private fun openBreadcrumb(segment: BreadcrumbSegment) {
+        val path = segment.path ?: run {
+            viewModel.dispatch(WorkbenchIntent.ScrollTree(0))
             return
         }
-        editor?.let(::removeWidget)
-        editor = null
-        editorId = targetId
-        val tab = activeTab(state) ?: return
-        val session = viewModel.activeEditor ?: return
-        lateinit var widget: CodeEditorWidget
-        widget = CodeEditorWidget(
-            x = contentX,
-            y = editorY,
-            width = contentWidth,
-            height = (statusY - editorY).coerceAtLeast(40),
-            session = session,
-            font = font,
-            onFocusRequested = { setInitialFocus(widget) },
-            readOnly = tab.readOnly || state.workspace is WorkspaceUiState.Invalidated,
-        )
-        editor = widget
-        addRenderableWidget(widget)
-        setInitialFocus(widget)
+
+        val row = viewModel.state.project.rows.firstOrNull { it.path == path }
+        when {
+            segment.isFile -> viewModel.dispatch(WorkbenchIntent.OpenFile(path))
+            row?.isDirectory == true -> {
+                viewModel.dispatch(WorkbenchIntent.SelectPath(path))
+                if (row.expanded.not()) {
+                    viewModel.dispatch(WorkbenchIntent.ToggleDirectory(path))
+                }
+            }
+
+            else -> viewModel.dispatch(WorkbenchIntent.SelectPath(path))
+        }
     }
 
-    private fun updateButtons() {
-        val state = viewModel.state
-        val actions = state.actions
-        newButton.active = actions.canCreateFile
-        renameButton.active = actions.canRename
-        deleteButton.active = actions.canDelete
-        saveButton.active = actions.canSaveAll
-        revertButton.active = actions.canRevert
-        refreshButton.active = actions.canRefresh
+    internal fun openPopup(x: Int, y: Int, items: List<PopupMenuItem>) {
+        closePopup()
+        openPopupAt(x, y, items)
+    }
+
+    private fun openPopupAt(x: Int, y: Int, items: List<PopupMenuItem>) {
+        val left = x.coerceIn(0, (width - 160).coerceAtLeast(0))
+        val top = y.coerceIn(0, (height - 40).coerceAtLeast(0))
+        lateinit var popup: PopupMenu
+        popup = PopupMenu(
+            x = left,
+            y = top,
+            items = items,
+            font = font,
+            maxHeight = (height - top - 8).coerceAtLeast(60),
+            onAction = {
+                closePopup()
+                viewModel.performAction(it)
+            },
+            onDismiss = { closePopup(popup) },
+            onSubmenu = { submenu, submenuX, submenuY ->
+                openSubmenu(submenu, submenuX, submenuY)
+            },
+        )
+        popups += popup
+        addRenderableWidget(popup)
+        if (popup.x + popup.width > width) {
+            popup.x = (width - popup.width).coerceAtLeast(0)
+        }
+        if (popup.y + popup.height > height) {
+            popup.y = (height - popup.height).coerceAtLeast(0)
+        }
+    }
+
+    private fun openSubmenu(items: List<PopupMenuItem>, x: Int, y: Int) {
+        while (popups.size > 1) closePopup(popups.last())
+        val maxX = (width - 160).coerceAtLeast(0)
+        val targetX = if (x > maxX) (x - 170).coerceAtLeast(0) else x
+        openPopupAt(targetX, y, items)
+    }
+
+    private fun closePopup(popup: PopupMenu) {
+        popups.remove(popup)
+        removeWidget(popup)
+        if (popups.isEmpty()) {
+            setInitialFocus(editorHost.editor(viewModel.state.activeGroup) ?: projectTree ?: chrome)
+        }
+    }
+
+    internal fun closePopup() {
+        popups.toList().forEach(::closePopup)
     }
 
     private fun processEffects() {
         viewModel.pollEffects().forEach(::handleEffect)
     }
 
-    private fun handleEffect(effect: WorkbenchEffect) {
+    private fun handleEffect(effect: WorkbenchEffect) =
         when (effect) {
-            is WorkbenchEffect.ShowMessage -> {
+            is WorkbenchEffect.ShowMessage ->
                 statusMessage = effect.message
-            }
 
             is WorkbenchEffect.FocusDocument -> {
-                if (effect.documentId == editorId) {
-                    editor?.let(::setInitialFocus)
+                val group = viewModel.state.activeGroup
+                val editor = editorHost.editor(group)
+                if (editor != null && editorHost.editorDocument(group) == effect.documentId) {
+                    setInitialFocus(editor)
+                    pendingFocus = null
+                } else {
+                    pendingFocus = effect.documentId
                 }
             }
 
-            is WorkbenchEffect.RequestConfirmation -> {
+            is WorkbenchEffect.RequestConfirmation ->
                 showConfirmation(effect.request)
-            }
+
+            is WorkbenchEffect.OpenSearch ->
+                openScreen { SearchEverywhereScreen(viewModel, effect.mode, this) }
+
+            WorkbenchEffect.OpenSettings ->
+                openScreen { SettingsScreen(viewModel, this) }
+
+            WorkbenchEffect.OpenThemePreview ->
+                openScreen { ThemePreviewScreen() }
+
+            WorkbenchEffect.OpenActionInspector ->
+                openScreen { ActionInspectorScreen(viewModel, this) }
+
+            WorkbenchEffect.OpenNewDataPack ->
+                openScreen { NewDataPackScreen(viewModel, this) }
+
+            is WorkbenchEffect.OpenNewFile ->
+                openScreen {
+                    PathInputScreen(
+                        mode = PathInputScreen.Mode.NEW,
+                        packId = effect.packId,
+                        initial = effect.initialPath,
+                        back = this,
+                        onSubmit = { raw, callback ->
+                            viewModel.createFile(effect.packId, raw, callback)
+                        },
+                    )
+                }
+
+            is WorkbenchEffect.OpenPathInput ->
+                openScreen {
+                    PathInputScreen(
+                        mode = if (effect.mode == PathInputMode.MOVE) {
+                            PathInputScreen.Mode.MOVE
+                        } else {
+                            PathInputScreen.Mode.RENAME
+                        },
+                        packId = effect.path.packId,
+                        initial = effect.path.relativeString(),
+                        source = effect.path,
+                        back = this,
+                        onSubmit = { raw, callback ->
+                            viewModel.renameFile(
+                                effect.path,
+                                raw,
+                                callback
+                            )
+                        },
+                    )
+                }
+
+            is WorkbenchEffect.CopyToClipboard ->
+                statusMessage = UiMessage(effect.message)
         }
+
+    private fun openScreen(create: () -> Screen) {
+        minecraft.execute { minecraft.setScreen(create()) }
     }
 
     private fun showConfirmation(request: ConfirmationRequest) {
@@ -253,6 +424,13 @@ class DataBenchScreen(
                             viewModel.dispatch(WorkbenchIntent.DiscardAll)
                             minecraft.execute { minecraft.setScreen(null) }
                         }
+
+                        ConfirmationKind.DELETE_FILE -> {
+                            request.path?.let {
+                                viewModel.dispatch(WorkbenchIntent.ConfirmDeleteFile(it))
+                            }
+                            returnToWorkbench()
+                        }
                     }
                 },
                 onCancel = { returnToWorkbench() },
@@ -264,109 +442,17 @@ class DataBenchScreen(
         minecraft.execute { minecraft.setScreen(this) }
     }
 
-    private fun requestNew() {
-        if (!viewModel.state.actions.canCreateFile) return
-        val pack = viewModel.writablePackId() ?: return
-        minecraft.setScreen(
-            PathInputScreen(
-                mode = PathInputScreen.Mode.NEW,
-                packId = pack,
-                initial = initialNewPath(),
-                back = this,
-                onSubmit = { raw, callback ->
-                    viewModel.createFile(pack, raw, callback)
-                },
-            )
-        )
-    }
-
-    private fun requestRename() {
-        if (!viewModel.state.actions.canRename) return
-        val entry = viewModel.selectedEntry() ?: return
-        minecraft.setScreen(
-            PathInputScreen(
-                mode = PathInputScreen.Mode.RENAME,
-                packId = entry.path.packId,
-                initial = entry.path.relativeString(),
-                source = entry.path,
-                back = this,
-                onSubmit = { raw, callback ->
-                    viewModel.renameFile(entry.path, raw, callback)
-                },
-            )
-        )
-    }
-
-    private fun requestDelete() {
-        if (!viewModel.state.actions.canDelete) return
-        val entry = viewModel.selectedEntry() ?: return
-        minecraft.setScreen(
-            ConfirmActionScreen(
-                title = Component.translatable("screen.databench.delete.title"),
-                message = Component.translatable(
-                    "screen.databench.delete.message",
-                    entry.path.toString()
-                ),
-                confirmLabel = Component.translatable("screen.databench.delete"),
-                dangerous = true,
-                onConfirm = {
-                    viewModel.deleteFile(entry.path) { message ->
-                        if (message != null) statusMessage = message
-                    }
-                    returnToWorkbench()
-                },
-                onCancel = { returnToWorkbench() },
-            )
-        )
-    }
-
-    private fun activeDocumentId(): DocumentId? =
-        viewModel.state.activeDocumentId
-
-    private fun activeTab(state: WorkbenchUiState) =
-        state.tabs.firstOrNull { it.documentId == state.activeDocumentId }
-
-    private fun initialNewPath(): String {
-        val selected = viewModel.selectedEntry()
-        if (selected != null) {
-            val base = if (selected.isDirectory) selected.path.relative else selected.path.relative.dropLast(
-                1
-            )
-            val prefix = base.joinToString("/")
-            return if (prefix.isEmpty()) {
-                "data/example/function/new.mcfunction"
-            } else {
-                "$prefix/new.mcfunction"
-            }
-        }
-        return "data/example/function/new.mcfunction"
-    }
-
     override fun extractBackground(
         extractor: GuiGraphicsExtractor,
         mouseX: Int,
         mouseY: Int,
         partialTick: Float,
     ) {
-        extractor.fill(0, 0, width, height, DataBenchTheme.BACKGROUND)
-        extractor.fill(0, toolbarY, width, UiMetrics.TOOLBAR_HEIGHT, DataBenchTheme.PANEL)
-        extractor.fill(treeX, tabsY, treeX + treeWidth, treeY, DataBenchTheme.PANEL)
-        extractor.fill(0, statusY, width, height, DataBenchTheme.PANEL)
         extractor.fill(
-            0,
-            UiMetrics.TOOLBAR_HEIGHT - 1,
-            width,
-            UiMetrics.TOOLBAR_HEIGHT,
-            DataBenchTheme.BORDER
+            0, 0,
+            width, height,
+            ColorTokens.BACKGROUND
         )
-        extractor.fill(
-            treeX + treeWidth + 3,
-            tabsY,
-            treeX + treeWidth + 4,
-            statusY,
-            DataBenchTheme.BORDER
-        )
-        extractor.fill(0, statusY, width, statusY + 1, DataBenchTheme.BORDER)
     }
 
     override fun extractRenderState(
@@ -377,122 +463,159 @@ class DataBenchScreen(
     ) {
         super.extractRenderState(extractor, mouseX, mouseY, partialTick)
         val state = viewModel.state
-
-        extractor.text(
-            font,
-            Component.translatable("screen.databench.project"),
-            treeX + 4,
-            tabsY + (UiMetrics.HEADER_HEIGHT - font.lineHeight) / 2,
-            DataBenchTheme.TEXT_MUTED,
-        )
-        extractor.text(
-            font,
-            Component.literal("DataBench"),
-            width - 72,
-            (UiMetrics.TOOLBAR_HEIGHT - font.lineHeight) / 2,
-            DataBenchTheme.TEXT_DISABLED,
-        )
-
-        if (state.workspace is WorkspaceUiState.Ready && state.project.rows.size <= 1) {
-            extractor.text(
-                font,
-                Component.translatable("screen.databench.project.empty"),
-                treeX + 8,
-                treeY + UiMetrics.TREE_ROW_HEIGHT + 8,
-                DataBenchTheme.TEXT_DISABLED,
+        if (state.editorSplitEnabled) {
+            val rect = chrome.rects().editor
+            val primary = (rect.width * state.editorSplitFraction).toInt()
+            if (mouseX in rect.x + primary - 3..rect.x + primary + SizeTokens.SPLITTER + 3 &&
+                mouseY in rect.y..<rect.bottom
+            ) {
+                extractor.requestCursor(com.mojang.blaze3d.platform.cursor.CursorTypes.RESIZE_EW)
+            }
+            extractor.fill(
+                rect.x + primary,
+                rect.y,
+                rect.x + primary + SizeTokens.SPLITTER,
+                rect.bottom,
+                ColorTokens.BORDER,
             )
         }
-
-        val active = activeTab(state)
-        if (active != null) {
-            val path = active.path.segments.joinToString("  >  ")
-            val visible = font.plainSubstrByWidth(path, contentWidth - 8)
-            extractor.text(font, visible, contentX, breadcrumbY + 4, DataBenchTheme.TEXT_MUTED)
-        }
-
-        val status = when {
-            state.workspace is WorkspaceUiState.Invalidated ->
-                Component.translatable("screen.databench.workspace.disconnected")
-
-            state.workspace is WorkspaceUiState.Failed ->
-                Component.literal("Workspace failed")
-
-            active != null -> Component.literal(active.path.toString())
-            else -> Component.translatable("screen.databench.no_file")
-        }
-        val statusText = font.plainSubstrByWidth(status.string, (width / 2).coerceAtLeast(1))
-        extractor.text(font, statusText, UiMetrics.OUTER, statusY + 6, DataBenchTheme.TEXT_MUTED)
-
-        val editorSession = viewModel.activeEditor
-        if (editorSession != null) {
-            val index = editorSession.controller.lineIndex()
-            val caret = editorSession.controller.selection.caret
-            val line = index.lineOf(caret) + 1
-            val column = index.columnOf(caret) + 1
-            val ro = if (active?.readOnly == true) "  RO" else ""
-            val busy = if (state.busy) "  Working" else ""
-            val suffix = "Ln $line, Col $column  UTF-8$ro$busy"
-            extractor.text(
-                font,
-                suffix,
-                width - UiMetrics.OUTER - font.width(suffix),
-                statusY + 6,
-                DataBenchTheme.TEXT_MUTED,
-            )
-        }
-
-        if (active == null) {
+        if (state.tabs.isEmpty()) {
+            val rect = chrome.rects().editor
+            val hint = when (val workspace = state.workspace) {
+                WorkspaceUiState.Loading -> Component.translatable("screen.databench.workspace.loading")
+                is WorkspaceUiState.Failed -> WorkspaceMessages.error(workspace.error).toComponent()
+                else -> Component.translatable("screen.databench.no_file.hint")
+            }
             extractor.centeredText(
                 font,
-                Component.translatable("screen.databench.no_file.hint"),
-                contentX + contentWidth / 2,
-                editorY + 40,
-                DataBenchTheme.TEXT_DISABLED,
+                hint,
+                rect.x + rect.width / 2, rect.y + 56,
+                if (state.workspace is WorkspaceUiState.Failed) ColorTokens.ERROR else ColorTokens.TEXT_DISABLED,
             )
         }
-
+        state.dataPack?.metadataError?.let { error ->
+            if (!state.busy) {
+                extractor.text(
+                    font,
+                    error,
+                    chrome.rects().editor.x + SpacingTokens.L, chrome.rects().editor.y + 6,
+                    ColorTokens.ERROR,
+                )
+            }
+        }
         statusMessage?.let { message ->
+            val rect = chrome.rects().status
             extractor.text(
                 font,
                 message.toComponent(),
-                contentX,
-                height - UiMetrics.STATUS_HEIGHT - 2 - font.lineHeight,
+                chrome.rects().editor.x + SpacingTokens.L, rect.y - font.lineHeight - 2,
                 when (message.severity) {
-                    MessageSeverity.INFO -> DataBenchTheme.TEXT_MUTED
-                    MessageSeverity.WARNING -> DataBenchTheme.WARNING
-                    MessageSeverity.ERROR -> DataBenchTheme.ERROR
+                    MessageSeverity.INFO -> ColorTokens.TEXT_SECONDARY
+                    MessageSeverity.WARNING -> ColorTokens.WARNING
+                    MessageSeverity.ERROR -> ColorTokens.ERROR
                 },
             )
         }
     }
 
+    override fun mouseClicked(
+        event: MouseButtonEvent,
+        doubleClick: Boolean,
+    ): Boolean {
+        if (popups.isNotEmpty()) {
+            val hitPopup = popups.lastOrNull { it.isMouseOver(event.x(), event.y()) }
+            if (hitPopup != null) {
+                return hitPopup.mouseClicked(event, doubleClick)
+            }
+            closePopup()
+            return true
+        }
+
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT &&
+            editorHost.beginSplitDrag(event.x().toInt(), event.y().toInt(), chrome.rects().editor)
+        ) {
+            return true
+        }
+
+        if (super.mouseClicked(event, doubleClick)) return true
+        return chrome.mouseClicked(event, doubleClick)
+    }
+
+    override fun mouseMoved(mouseX: Double, mouseY: Double) {
+        val hit = popups.lastOrNull { it.isMouseOver(mouseX, mouseY) }
+        if (hit != null) {
+            hit.mouseMoved(mouseX, mouseY)
+        } else {
+            super.mouseMoved(mouseX, mouseY)
+        }
+    }
+
+    override fun mouseDragged(
+        event: MouseButtonEvent,
+        dragX: Double,
+        dragY: Double,
+    ): Boolean {
+        if (chrome.mouseDragged(event, dragX, dragY)) return true
+        if (editorHost.dragSplit(event.x().toInt(), chrome.rects().editor)) {
+            return true
+        }
+        return super.mouseDragged(event, dragX, dragY)
+    }
+
+    override fun mouseReleased(event: MouseButtonEvent): Boolean {
+        if (chrome.mouseReleased(event)) return true
+        if (editorHost.endSplitDrag()) return true
+        return super.mouseReleased(event)
+    }
+
     override fun keyPressed(event: KeyEvent): Boolean {
-        val control = event.modifiers() and GLFW.GLFW_MOD_CONTROL != 0
-        val alt = event.modifiers() and GLFW.GLFW_MOD_ALT != 0
-        val shift = event.modifiers() and GLFW.GLFW_MOD_SHIFT != 0
-        if (shift && event.key() == GLFW.GLFW_KEY_F6) {
-            requestRename()
-            return true
+        popups.lastOrNull()?.let { popup ->
+            return if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+                closePopup(popup)
+                true
+            } else {
+                popup.keyPressed(event)
+            }
         }
-        if (control && event.key() == GLFW.GLFW_KEY_S) {
-            viewModel.dispatch(WorkbenchIntent.SaveAll)
-            return true
+
+        val imeActive = editorHost.isImeComposing()
+        if (MinecraftShortcutAdapter.isShift(event.key()) && !imeActive) {
+            val now = System.currentTimeMillis()
+            if (now - lastShiftPress in 50..350) {
+                lastShiftPress = 0L
+                viewModel.performAction(ActionIds.NAVIGATION_SEARCH_EVERYWHERE)
+                return true
+            }
+            lastShiftPress = now
+            return false
         }
+
+        val gesture = MinecraftShortcutAdapter.toGesture(event.key(), event.modifiers())
+        if (gesture != null) {
+            val action = viewModel.actionForGesture(gesture)
+            val actionState = action?.let { viewModel.state.actionStates[it] }
+            if (
+                action != null &&
+                (actionState?.enabled != true || actionState.action.scope != ActionScope.EDITOR)
+            ) {
+                viewModel.performAction(action)
+                return true
+            }
+        }
+
         if (event.key() == GLFW.GLFW_KEY_F5) {
             viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
             return true
         }
-        if (control && event.key() == GLFW.GLFW_KEY_W) {
-            activeDocumentId()?.let {
-                viewModel.dispatch(WorkbenchIntent.CloseDocument(it))
+
+        val handled = super.keyPressed(event)
+        if (!handled && editorHost.anyEditorFocused()) {
+            if (event.key() != GLFW.GLFW_KEY_ESCAPE && event.key() != GLFW.GLFW_KEY_F11) {
+                return true
             }
-            return true
         }
-        if (alt && event.key() == GLFW.GLFW_KEY_1) {
-            setInitialFocus(tree)
-            return true
-        }
-        return super.keyPressed(event)
+
+        return handled
     }
 
     override fun onClose() {
@@ -500,10 +623,20 @@ class DataBenchScreen(
             viewModel.requestCloseWorkbench()
             return
         }
+
         super.onClose()
     }
 
     override fun isPauseScreen(): Boolean =
         false
+
+    private companion object {
+
+        private fun updateFocusDocument() {
+            // Focus is routed explicitly by widgets; this hook keeps the selected editor group
+            // aligned with the screen's initial focus after layout rebuilds.
+        }
+
+    }
 
 }

@@ -273,6 +273,60 @@ class CreateFile(
 
 }
 
+class CreateDataPack(
+    private val port: WorkspacePort,
+    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+) {
+
+    fun invoke(
+        name: String,
+        description: String,
+    ): CompletionStage<FileOperationResult> {
+        val packId = PackId.parse(name)
+            ?: return failed(WorkspaceError.PathRejected("invalid data pack name: $name"))
+        if (!PACK_NAME.matches(name)) {
+            return failed(WorkspaceError.PathRejected("invalid data pack name: $name"))
+        }
+
+        val metadata = NewFileTemplates
+                .packMcmeta(
+                    profile = profile,
+                    description = description.trim().ifEmpty { packId.value },
+                )
+                .toByteArray(StandardCharsets.UTF_8)
+        val path = WorkspacePath.packRoot(packId)
+        return port
+                .createPack(packId, metadata)
+                .handle { result, error ->
+                    when {
+                        error != null -> FileOperationResult.Failure(error.asWorkspaceErrorOrIo())
+                        else -> when (result) {
+                            is WriteResult.Success ->
+                                FileOperationResult.Created(path, result.stamp)
+
+                            is WriteResult.Conflict ->
+                                FileOperationResult.Failure(WorkspaceError.AlreadyExists("data pack already exists"))
+
+                            is WriteResult.Failure ->
+                                FileOperationResult.Failure(result.error)
+
+                            null -> FileOperationResult.Failure(WorkspaceError.Io("empty create pack result"))
+                        }
+                    }
+                }
+    }
+
+    private fun failed(error: WorkspaceError): CompletionStage<FileOperationResult> =
+        CompletableFuture.completedFuture(FileOperationResult.Failure(error))
+
+    private companion object {
+
+        val PACK_NAME = Regex("[a-z0-9_.-]+")
+
+    }
+
+}
+
 class RenameFile(
     private val port: WorkspacePort,
 ) {

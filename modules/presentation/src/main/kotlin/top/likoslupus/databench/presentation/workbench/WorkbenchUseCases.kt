@@ -9,6 +9,7 @@ data class WorkbenchUseCases(
     val revertDocument: RevertDocument,
     val saveAllDocuments: SaveAllDocuments,
     val createFile: CreateFile,
+    val createDataPack: CreateDataPack,
     val renameFile: RenameFile,
     val deleteFile: DeleteFile,
 )

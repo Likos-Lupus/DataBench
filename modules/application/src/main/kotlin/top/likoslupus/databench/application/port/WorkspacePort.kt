@@ -22,6 +22,11 @@ interface WorkspacePort : AutoCloseable {
         content: ByteArray,
     ): CompletionStage<WriteResult>
 
+    fun createPack(
+        packId: PackId,
+        metadata: ByteArray,
+    ): CompletionStage<WriteResult>
+
     fun delete(
         path: WorkspacePath,
         expected: FileStamp,

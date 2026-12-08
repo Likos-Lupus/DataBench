@@ -57,6 +57,7 @@ class PackScanner(
                     description = metadata.metadata?.description,
                     compatible = metadata.metadata?.let(profile::isCompatible) ?: false,
                     metadataError = metadata.problem,
+                    supportedFormats = metadata.metadata?.supportedFormats,
                 )
             }
         } catch (_: NoSuchFileException) {

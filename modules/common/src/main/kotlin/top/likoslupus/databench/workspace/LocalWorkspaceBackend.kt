@@ -162,6 +162,46 @@ internal class LocalWorkspaceBackend(
             }
         }
 
+    override fun createPack(
+        packId: PackId,
+        metadata: ByteArray,
+    ): CompletionStage<WriteResult> =
+        submitResult {
+            if (metadata.size > MAX_FILE_SIZE) {
+                return@submitResult failure(WorkspaceError.TooLarge(MAX_FILE_SIZE))
+            }
+
+            val root = WorkspacePath.packRoot(packId)
+            val target = policy.resolveForCreate(root)
+            if (operations.exists(target)) {
+                return@submitResult WriteResult.Conflict(stampOf(target))
+            }
+
+            try {
+                operations.createDirectories(target)
+            } catch (exception: AccessDeniedException) {
+                return@submitResult failure(WorkspaceError.PermissionDenied(exception.message))
+            } catch (exception: IOException) {
+                return@submitResult failure(WorkspaceError.Io(exception.message))
+            }
+
+            val mcmeta = target.resolve("pack.mcmeta")
+            when (
+                val outcome = atomicWriter.write(
+                    target = mcmeta,
+                    content = metadata,
+                    replace = false,
+                )
+            ) {
+                is AtomicWriteOutcome.Success -> {
+                    cachedPacks = null
+                    WriteResult.Success(stampOf(mcmeta))
+                }
+
+                is AtomicWriteOutcome.Failure -> failure(outcome.error)
+            }
+        }
+
     override fun delete(
         path: WorkspacePath,
         expected: FileStamp,

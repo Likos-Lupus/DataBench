@@ -3,11 +3,12 @@
 DataBench is an in-game datapack editor for Minecraft. The MVP targets single-player worlds and
 Minecraft 26.1.2 on Fabric and NeoForge.
 
-The project currently has the P4 architecture: a shared document model and editor, a world datapack
-file tree, directory-pack editing, read-only ZIP packs, tabs, safe file reads/writes, backup and
-conflict checks, create/rename/delete operations, modern `pack.mcmeta` handling, Save All, and
-Revert File. The workspace orchestration now lives in pure-JVM application and presentation modules.
-Language services and the Reload workflow are not implemented yet.
+The project currently has the P5 workbench: a six-zone IntelliJ-style tool window layout, action
+system, configurable keymap, Project tree with data pack actions and filtering, editor tabs and
+split editor state, Problems/Output/Run panels, navigation breadcrumbs, and a persistent status bar.
+The underlying P4 workspace remains: directory-pack editing, read-only ZIP packs, safe file
+reads/writes, backups, conflict checks, create/rename/delete, modern `pack.mcmeta`, Save All, and
+Revert File. Language services and the runtime Reload workflow are not implemented yet.
 
 ## Requirements
 

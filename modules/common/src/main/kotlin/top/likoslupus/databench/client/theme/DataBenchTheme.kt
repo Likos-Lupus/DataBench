@@ -2,41 +2,41 @@ package top.likoslupus.databench.client.theme
 
 object DataBenchTheme {
 
-    const val BACKGROUND = 0xFF1E1F22.toInt()
-    const val PANEL = 0xFF2B2D30.toInt()
-    const val PANEL_HEADER = 0xFF2B2D30.toInt()
-    const val BORDER = 0xFF393B40.toInt()
-    const val TEXT = 0xFFDFE1E5.toInt()
-    const val TEXT_MUTED = 0xFF9DA0A8.toInt()
-    const val TEXT_DISABLED = 0xFF6F737A.toInt()
-    const val ACCENT = 0xFF3574F0.toInt()
-    const val SELECTION = 0xFF2E436E.toInt()
-    const val HOVER = 0xFF2E3033.toInt()
-    const val CURRENT_LINE = 0xFF262A2E.toInt()
-    const val CARET = 0xFFA9B7C6.toInt()
-    const val ERROR = 0xFFF75464.toInt()
-    const val WARNING = 0xFFE5A50A.toInt()
-    const val SUCCESS = 0xFF62B543.toInt()
-    const val EDITOR_BACKGROUND = BACKGROUND
-    const val GUTTER = 0xFF25272A.toInt()
-    const val TEXT_SELECTION = 0xFF2E436E.toInt()
-    const val PACK_BADGE = 0xFFB8A36A.toInt()
+    const val BACKGROUND = ColorTokens.BACKGROUND
+    const val PANEL = ColorTokens.PANEL
+    const val PANEL_HEADER = ColorTokens.PANEL_HEADER
+    const val BORDER = ColorTokens.BORDER
+    const val TEXT = ColorTokens.TEXT_PRIMARY
+    const val TEXT_MUTED = ColorTokens.TEXT_SECONDARY
+    const val TEXT_DISABLED = ColorTokens.TEXT_DISABLED
+    const val ACCENT = ColorTokens.ACCENT
+    const val SELECTION = ColorTokens.SELECTION
+    const val HOVER = ColorTokens.HOVER
+    const val CURRENT_LINE = ColorTokens.CURRENT_LINE
+    const val CARET = ColorTokens.CARET
+    const val ERROR = ColorTokens.ERROR
+    const val WARNING = ColorTokens.WARNING
+    const val SUCCESS = ColorTokens.SUCCESS
+    const val EDITOR_BACKGROUND = ColorTokens.EDITOR
+    const val GUTTER = ColorTokens.GUTTER
+    const val TEXT_SELECTION = ColorTokens.TEXT_SELECTION
+    const val PACK_BADGE = ColorTokens.PACK_BADGE
 
 }
 
 object UiMetrics {
 
-    const val OUTER = 8
-    const val GAP = 4
-    const val TOOLBAR_HEIGHT = 26
-    const val HEADER_HEIGHT = 24
-    const val TAB_HEIGHT = 24
-    const val STATUS_HEIGHT = 20
-    const val TREE_ROW_HEIGHT = 20
+    const val OUTER = SpacingTokens.L
+    const val GAP = SpacingTokens.S
+    const val TOOLBAR_HEIGHT = SizeTokens.TOOLBAR
+    const val HEADER_HEIGHT = SizeTokens.TOOL_WINDOW_HEADER
+    const val TAB_HEIGHT = SizeTokens.TAB
+    const val STATUS_HEIGHT = SizeTokens.STATUS_BAR
+    const val TREE_ROW_HEIGHT = SizeTokens.TREE_ROW
     const val TREE_INDENT = 12
     const val TREE_DEFAULT_WIDTH = 220
-    const val TREE_MIN_WIDTH = 180
+    const val TREE_MIN_WIDTH = SizeTokens.PANEL_MIN_WIDTH
     const val TREE_MAX_WIDTH = 320
-    const val ICON_SIZE = 16
+    const val ICON_SIZE = SizeTokens.ICON_NORMAL
 
 }

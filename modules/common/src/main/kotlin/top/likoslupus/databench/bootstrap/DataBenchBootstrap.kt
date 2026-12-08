@@ -9,10 +9,10 @@ import top.likoslupus.databench.presentation.state.WorkspaceUiState
 import top.likoslupus.databench.presentation.workbench.WorkbenchIntent
 import top.likoslupus.databench.presentation.workbench.WorkbenchUseCases
 import top.likoslupus.databench.presentation.workbench.WorkbenchViewModel
+import top.likoslupus.databench.settings.JsonWorkbenchSettingsStore
 import top.likoslupus.databench.workspace.minecraft.WorkspaceHandle
 import top.likoslupus.databench.workspace.minecraft.WorkspaceManager
 import top.likoslupus.databench.workspace.minecraft.WorkspaceOpenResult
-import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 object DataBenchBootstrap {
@@ -118,14 +118,23 @@ object DataBenchBootstrap {
             revertDocument = RevertDocument(openDocument),
             saveAllDocuments = SaveAllDocuments(saveDocument),
             createFile = CreateFile(port),
+            createDataPack = CreateDataPack(port),
             renameFile = RenameFile(port),
             deleteFile = DeleteFile(port),
+        )
+        val settingsStore = JsonWorkbenchSettingsStore(
+            minecraft.gameDirectory.toPath()
+                    .resolve("databench")
+                    .resolve("settings.json"),
+            workspaceHandle.executor,
         )
         return WorkbenchViewModel(
             generation = ++generation,
             clientExecutor = { runnable -> minecraft.execute(runnable) },
             clipboard = MinecraftClipboard(minecraft),
             useCases = useCases,
+            initialSettings = settingsStore.load(),
+            settingsStore = settingsStore,
         )
     }
 

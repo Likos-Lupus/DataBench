@@ -1,12 +1,23 @@
 package top.likoslupus.databench.presentation.workbench
 
-import top.likoslupus.databench.application.workspace.*
 import top.likoslupus.databench.core.document.DocumentId
 import top.likoslupus.databench.core.editor.Clipboard
+import top.likoslupus.databench.core.editor.EditorCommand
 import top.likoslupus.databench.core.workspace.ProjectTreeModel
-import top.likoslupus.databench.core.workspace.WorkspacePathRules
 import top.likoslupus.databench.core.workspace.model.*
+import top.likoslupus.databench.presentation.action.ActionDispatcher
+import top.likoslupus.databench.presentation.action.ActionId
+import top.likoslupus.databench.presentation.action.ActionIds
+import top.likoslupus.databench.presentation.editor.EditorGroupId
 import top.likoslupus.databench.presentation.editor.EditorSession
+import top.likoslupus.databench.presentation.keymap.KeyGesture
+import top.likoslupus.databench.presentation.keymap.KeymapConfig
+import top.likoslupus.databench.presentation.keymap.KeymapDefaults
+import top.likoslupus.databench.presentation.search.SearchEverywhereModel
+import top.likoslupus.databench.presentation.search.SearchMode
+import top.likoslupus.databench.presentation.search.SearchResult
+import top.likoslupus.databench.presentation.settings.WorkbenchSettings
+import top.likoslupus.databench.presentation.settings.WorkbenchSettingsStore
 import top.likoslupus.databench.presentation.state.*
 import java.util.*
 import java.util.concurrent.CompletionException
@@ -15,17 +26,21 @@ import java.util.concurrent.Executor
 
 class WorkbenchViewModel(
     val generation: Long,
-    private val clientExecutor: Executor,
-    private val clipboard: Clipboard,
-    private val useCases: WorkbenchUseCases,
-) {
+    internal val clientExecutor: Executor,
+    internal val clipboard: Clipboard,
+    internal val useCases: WorkbenchUseCases,
+    initialSettings: WorkbenchSettings = WorkbenchSettings(),
+    internal val settingsStore: WorkbenchSettingsStore? = null,
+    val workspaceName: String = "Workspace",
+) : ActionDispatcher {
 
-    private data class OpenTab(
+    internal data class OpenDocumentState(
         val documentId: DocumentId,
         var path: WorkspacePath,
-        val session: EditorSession,
         var stamp: FileStamp,
         var readOnly: Boolean,
+        var pinned: Boolean = false,
+        val sessions: MutableMap<EditorGroupId, EditorSession> = LinkedHashMap(),
     ) {
 
         val name: String
@@ -33,27 +48,68 @@ class WorkbenchViewModel(
 
     }
 
-    private val tree = ProjectTreeModel()
-    private val tabs = ArrayList<OpenTab>()
-    private val effects = ArrayDeque<WorkbenchEffect>()
-    private val observers = CopyOnWriteArrayList<(WorkbenchUiState) -> Unit>()
+    internal data class GroupState(
+        val id: EditorGroupId,
+        val documents: MutableList<DocumentId> = ArrayList(),
+        var activeId: DocumentId? = null,
+    )
 
-    private var activeId: DocumentId? = null
-    private var workspaceState: WorkspaceUiState = WorkspaceUiState.Loading
-    private var busy: Boolean = false
-    private var treeScrollRow: Int = 0
-    private var invalidated: Boolean = false
-    private var revision: Long = 0L
-    private var lastDirty: MutableMap<DocumentId, Boolean> = HashMap()
+    internal val tree = ProjectTreeModel()
+    internal val documents = LinkedHashMap<DocumentId, OpenDocumentState>()
+    internal val groups =
+        linkedMapOf(
+            EditorGroupId.PRIMARY to GroupState(EditorGroupId.PRIMARY),
+            EditorGroupId.SECONDARY to GroupState(EditorGroupId.SECONDARY),
+        )
+    internal val effects = ArrayDeque<WorkbenchEffect>()
+    internal val observers = CopyOnWriteArrayList<(WorkbenchUiState) -> Unit>()
+    internal val problems = ArrayList<ProblemUiState>()
+    internal val recentPaths = ArrayList<WorkspacePath>()
+    internal var settings: WorkbenchSettings = initialSettings.normalized()
+    internal var layout: ToolWindowLayoutState = settings.layout
+    internal var keymap: KeymapConfig = settings.keymap
+    internal var editorSplitEnabled: Boolean = settings.editorSplitEnabled
+    internal var editorSplitFraction: Double = settings.editorSplitFraction
+    internal var activeGroup: EditorGroupId = EditorGroupId.PRIMARY
+    internal var workspaceState: WorkspaceUiState = WorkspaceUiState.Loading
+    internal var projectFilter: String = ""
+    internal var busy: Boolean = false
+    internal var treeScrollRow: Int = 0
+    internal var invalidated: Boolean = false
+    internal var revision: Long = 0L
+    internal var lastDirty: MutableMap<DocumentId, Boolean> = HashMap()
+    internal var nextProblemId: Long = 1L
+    internal var nextOutputId: Long = 1L
+    internal var selectedProblemId: Long? = null
+    internal var pendingProblem: ProblemUiState? = null
+    internal var searchState: SearchUiState = SearchUiState()
+    internal var notificationState: ToastUiState? = null
+    internal var outputState: OutputUiState = OutputUiState()
+    internal var searchResultsState: SearchResultsUiState = SearchResultsUiState()
 
     var state: WorkbenchUiState = buildState()
         private set
 
     val activeEditor: EditorSession?
-        get() = activeTab()?.session
+        get() = activeDocument()?.sessions?.get(activeGroup)
+
+    init {
+        settings.recentFiles.forEach { raw ->
+            WorkspacePath.parseFull(raw)?.let { recentPaths += it }
+        }
+    }
 
     fun selectedEntry(): FileEntry? =
         tree.selectedPath?.let(tree::entry)
+
+    fun entry(path: WorkspacePath): FileEntry? =
+        tree.entry(path)
+
+    fun editorFor(documentId: DocumentId, group: EditorGroupId): EditorSession? =
+        documents[documentId]?.sessions?.get(group)
+
+    fun activeEditorFor(group: EditorGroupId): EditorSession? =
+        groups.getValue(group).activeId?.let(documents::get)?.sessions?.get(group)
 
     fun writablePackId(): PackId? =
         writablePack()?.path?.packId
@@ -96,13 +152,13 @@ class WorkbenchViewModel(
                 openFile(intent.path)
 
             is WorkbenchIntent.ActivateDocument ->
-                activate(intent.documentId)
+                activate(intent.documentId, activeGroup)
 
             is WorkbenchIntent.CloseDocument ->
                 closeDocument(intent.documentId)
 
             is WorkbenchIntent.ConfirmCloseDocument ->
-                removeTab(intent.documentId)
+                removeDocument(intent.documentId)
 
             WorkbenchIntent.SaveAll ->
                 saveAll()
@@ -122,28 +178,145 @@ class WorkbenchViewModel(
             is WorkbenchIntent.DeleteFile ->
                 deleteFile(intent.path)
 
+            is WorkbenchIntent.ConfirmDeleteFile ->
+                deleteFile(intent.path)
+
+            is WorkbenchIntent.CreateDataPack ->
+                createDataPack(intent.name, intent.description)
+
             WorkbenchIntent.DiscardAll ->
                 discardAll()
 
             WorkbenchIntent.WorkspaceInvalidated ->
                 invalidate()
+
+            is WorkbenchIntent.PerformAction ->
+                performAction(intent.actionId)
+
+            is WorkbenchIntent.ShowToolWindow ->
+                updateLayout(ToolWindowManager.show(layout, intent.id))
+
+            is WorkbenchIntent.HideToolWindow ->
+                updateLayout(ToolWindowManager.hide(layout, intent.id))
+
+            is WorkbenchIntent.HideToolWindowZone ->
+                updateLayout(ToolWindowManager.hideZone(layout, intent.zone))
+
+            WorkbenchIntent.HideAllToolWindows ->
+                updateLayout(ToolWindowManager.hideAll(layout))
+
+            WorkbenchIntent.RestoreAllToolWindows ->
+                updateLayout(ToolWindowManager.restoreAll(layout))
+
+            is WorkbenchIntent.ToggleToolWindowMaximized ->
+                updateLayout(ToolWindowManager.toggleMaximized(layout, intent.id))
+
+            is WorkbenchIntent.ToggleToolWindowPin ->
+                updateLayout(ToolWindowManager.togglePin(layout, intent.zone))
+
+            is WorkbenchIntent.SetZoneFraction ->
+                updateLayout(ToolWindowManager.setFraction(layout, intent.zone, intent.fraction))
+
+            is WorkbenchIntent.SetZoneSplitFraction ->
+                updateLayout(
+                    ToolWindowManager.setSplitFraction(
+                        layout,
+                        intent.zone,
+                        intent.fraction
+                    )
+                )
+
+            is WorkbenchIntent.SetSideSplitFraction ->
+                updateLayout(layout.copy(sideSplitFraction = intent.fraction))
+
+            is WorkbenchIntent.SetStripeLabels ->
+                updateLayout(layout.copy(showStripeLabels = intent.visible))
+
+            is WorkbenchIntent.SetNavigationBar ->
+                updateLayout(layout.copy(navigationBar = intent.position))
+
+            is WorkbenchIntent.SetStripeWidth ->
+                updateLayout(ToolWindowManager.setStripeWidth(layout, intent.anchor, intent.width))
+
+            is WorkbenchIntent.MoveToolWindow ->
+                updateLayout(ToolWindowManager.moveTo(layout, intent.id, intent.zone))
+
+            WorkbenchIntent.ToggleStripeLabels ->
+                updateLayout(ToolWindowManager.toggleShowLabels(layout))
+
+            WorkbenchIntent.CycleNavigationBar ->
+                updateLayout(ToolWindowManager.cycleNavigationBar(layout))
+
+            is WorkbenchIntent.SetProjectFilter -> {
+                projectFilter = intent.query
+                treeScrollRow = 0
+                publish()
+            }
+
+            WorkbenchIntent.ExpandAll ->
+                expandAll()
+
+            WorkbenchIntent.CollapseAll -> {
+                tree.rows().mapNotNull { it.path }.forEach(tree::collapse)
+                publish()
+            }
+
+            is WorkbenchIntent.PinDocument ->
+                togglePin(intent.documentId)
+
+            is WorkbenchIntent.CloseOtherDocuments ->
+                closeOthers(intent.documentId)
+
+            WorkbenchIntent.CloseAllDocuments ->
+                closeAll()
+
+            is WorkbenchIntent.SplitRight ->
+                splitRight(intent.documentId)
+
+            WorkbenchIntent.Unsplit ->
+                unsplit()
+
+            is WorkbenchIntent.SetEditorSplitFraction -> {
+                editorSplitFraction = intent.fraction.coerceIn(0.25, 0.75)
+                persistSettings()
+                publish()
+            }
+
+            is WorkbenchIntent.ActivateGroup ->
+                activateGroup(intent.group)
+
+            is WorkbenchIntent.OpenProblem ->
+                openProblem(intent.problemId)
+
+            WorkbenchIntent.NextProblem ->
+                moveProblem(1)
+
+            WorkbenchIntent.PreviousProblem ->
+                moveProblem(-1)
         }
     }
 
     fun syncEditorState() {
-        val active = activeTab() ?: return
-        val dirty = active.session.isDirty
-        if (lastDirty[active.documentId] != dirty) {
-            lastDirty[active.documentId] = dirty
-            publish()
+        var changed = false
+        documents.values.forEach { document ->
+            val dirty = document.sessions[activeGroup]?.isDirty
+                ?: document.sessions.values.firstOrNull()?.isDirty
+                ?: false
+            if (lastDirty[document.documentId] != dirty) {
+                lastDirty[document.documentId] = dirty
+                changed = true
+            }
         }
+        if (changed) publish()
     }
 
     fun invalidate() {
         if (invalidated) return
         invalidated = true
         workspaceState = WorkspaceUiState.Invalidated
-        tabs.forEach { it.readOnly = true }
+        documents.values.forEach { document ->
+            document.readOnly = true
+        }
         busy = false
         publish()
         emit(
@@ -153,28 +326,59 @@ class WorkbenchViewModel(
         )
     }
 
+    fun focusEditor(group: EditorGroupId) {
+        if (group == EditorGroupId.SECONDARY && !editorSplitEnabled) return
+        activeGroup = group
+        layout = ToolWindowManager.autoHideUnpinned(layout, null)
+        persistSettings()
+        publish()
+    }
+
+    fun refreshStatus() {
+        publish()
+    }
+
     private fun isAllowedWhenInvalidated(intent: WorkbenchIntent): Boolean =
         when (intent) {
             WorkbenchIntent.DiscardAll,
-            WorkbenchIntent.WorkspaceInvalidated -> true
-
+            WorkbenchIntent.WorkspaceInvalidated,
+            WorkbenchIntent.CollapseAll,
+            is WorkbenchIntent.PerformAction,
             is WorkbenchIntent.ScrollTree,
             is WorkbenchIntent.SelectPath,
             is WorkbenchIntent.ActivateDocument,
             is WorkbenchIntent.CloseDocument,
-            is WorkbenchIntent.ConfirmCloseDocument -> true
+            is WorkbenchIntent.ConfirmCloseDocument,
+            is WorkbenchIntent.ActivateGroup,
+            is WorkbenchIntent.ShowToolWindow,
+            is WorkbenchIntent.HideToolWindow,
+            is WorkbenchIntent.HideToolWindowZone,
+            WorkbenchIntent.HideAllToolWindows,
+            WorkbenchIntent.RestoreAllToolWindows,
+            is WorkbenchIntent.ToggleToolWindowMaximized,
+            is WorkbenchIntent.ToggleToolWindowPin,
+            is WorkbenchIntent.SetZoneFraction,
+            is WorkbenchIntent.SetZoneSplitFraction,
+            is WorkbenchIntent.SetSideSplitFraction,
+            is WorkbenchIntent.SetStripeLabels,
+            is WorkbenchIntent.SetNavigationBar,
+            is WorkbenchIntent.SetStripeWidth,
+            is WorkbenchIntent.MoveToolWindow,
+            WorkbenchIntent.ToggleStripeLabels,
+            WorkbenchIntent.CycleNavigationBar,
+            is WorkbenchIntent.SetProjectFilter,
+            is WorkbenchIntent.PinDocument,
+            is WorkbenchIntent.CloseOtherDocuments,
+            WorkbenchIntent.CloseAllDocuments,
+            is WorkbenchIntent.OpenProblem,
+            WorkbenchIntent.NextProblem,
+            WorkbenchIntent.PreviousProblem -> true
 
             else -> false
         }
 
-    fun discardAll() {
-        tabs.forEach { it.session.discard() }
-        lastDirty.clear()
-        publish()
-    }
-
     fun requestCloseWorkbench() {
-        if (tabs.none { it.session.isDirty }) return
+        if (documents.values.none { isDirty(it) }) return
         emit(
             WorkbenchEffect.RequestConfirmation(
                 ConfirmationRequest(
@@ -188,627 +392,264 @@ class WorkbenchViewModel(
         )
     }
 
-    fun createFile(
-        packId: PackId,
-        relativePath: String,
-        onResult: (UiMessage?) -> Unit = {},
-    ) {
-        if (invalidated) {
-            onResult(WorkspaceMessages.error(WorkspaceError.WorkspaceClosed()))
-            return
-        }
-
-        useCases.createFile.invoke(packId, relativePath).whenComplete { result, error ->
-            onClient {
-                if (invalidated) {
-                    onResult(WorkspaceMessages.error(WorkspaceError.WorkspaceClosed()))
-                    return@onClient
-                }
-
-                when (result) {
-                    is FileOperationResult.Created -> {
-                        refreshAfterCreate(result.path)
-                        onResult(null)
-                        openFile(result.path)
-                    }
-
-                    is FileOperationResult.Failure ->
-                        onResult(WorkspaceMessages.error(result.error))
-
-                    is FileOperationResult.Renamed,
-                    is FileOperationResult.Deleted,
-                    null -> onResult(
-                        WorkspaceMessages.error(
-                            error.asWorkspaceErrorOrIo()
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    fun renameFile(
-        source: WorkspacePath,
-        targetRelativePath: String,
-        onResult: (UiMessage?) -> Unit = {},
-    ) {
-        if (invalidated) {
-            onResult(WorkspaceMessages.error(WorkspaceError.WorkspaceClosed()))
-            return
-        }
-
-        useCases.renameFile
-                .invoke(source, targetRelativePath)
-                .whenComplete { result, error ->
-                    onClient {
-                        if (invalidated) {
-                            onResult(WorkspaceMessages.error(WorkspaceError.WorkspaceClosed()))
-                            return@onClient
-                        }
-
-                        when (result) {
-                            is FileOperationResult.Renamed -> {
-                                tabs.firstOrNull { it.path == source }?.let { tab ->
-                                    tab.path = result.target
-                                    tab.stamp = result.stamp
-                                }
-                                refreshDirectory(source.parent())
-                                if (source.parent() != result.target.parent()) {
-                                    refreshDirectory(result.target.parent())
-                                }
-                                tree.select(result.target)
-                                onResult(null)
-                                publish()
-                            }
-
-                            is FileOperationResult.Failure -> onResult(
-                                WorkspaceMessages.error(
-                                    result.error
-                                )
-                            )
-
-                            is FileOperationResult.Created,
-                            is FileOperationResult.Deleted,
-                            null -> onResult(WorkspaceMessages.error(error.asWorkspaceErrorOrIo()))
-                        }
-                    }
-                }
-    }
-
-    fun deleteFile(
-        path: WorkspacePath,
-        onResult: (UiMessage?) -> Unit = {},
-    ) {
-        if (invalidated) {
-            onResult(WorkspaceMessages.error(WorkspaceError.WorkspaceClosed()))
-            return
-        }
-
-        useCases.deleteFile
-                .invoke(path)
-                .whenComplete { result, error ->
-                    onClient {
-                        if (invalidated) {
-                            onResult(WorkspaceMessages.error(WorkspaceError.WorkspaceClosed()))
-                            return@onClient
-                        }
-
-                        when (result) {
-                            is FileOperationResult.Deleted -> {
-                                tabs.firstOrNull { it.path == path }
-                                        ?.let { removeTab(it.documentId) }
-                                refreshDirectory(path.parent())
-                                onResult(null)
-                                publish()
-                            }
-
-                            is FileOperationResult.Failure -> onResult(
-                                WorkspaceMessages.error(
-                                    result.error
-                                )
-                            )
-
-                            is FileOperationResult.Created,
-                            is FileOperationResult.Renamed,
-                            null -> onResult(WorkspaceMessages.error(error.asWorkspaceErrorOrIo()))
-                        }
-                    }
-                }
-    }
-
-    private fun refreshWorkspace() {
-        if (invalidated || busy)
-            return
-
-        busy = true
-        publish()
-        val loaded = tree.loadedDirectories()
-        useCases.refreshWorkspace
-                .invoke(loaded)
-                .whenComplete { result, error ->
-                    onClient {
-                        if (invalidated)
-                            return@onClient
-
-                        busy = false
-                        val failure = error.asWorkspaceErrorOrIoOrNull() ?: result?.rootError
-                        if (failure != null || result == null) {
-                            workspaceState = WorkspaceUiState.Failed(
-                                failure ?: WorkspaceError.Io("empty workspace result")
-                            )
-                            publish()
-                            emit(
-                                WorkbenchEffect.ShowMessage(
-                                    WorkspaceMessages.error(
-                                        failure ?: WorkspaceError.Io("empty workspace result")
-                                    )
-                                )
-                            )
-                            return@onClient
-                        }
-
-                        val selected = tree.selectedPath
-                        tree.setRoot(result.root)
-                        result.directories.forEach { (path, entries) ->
-                            tree.setChildren(path, entries)
-                        }
-                        tree.select(selected?.takeIf { tree.entry(it) != null })
-                        workspaceState = WorkspaceUiState.Ready(result.root.size)
-                        publish()
-                        result.errors.forEach { (_, directoryError) ->
-                            emit(
-                                WorkbenchEffect.ShowMessage(
-                                    WorkspaceMessages.error(directoryError)
-                                )
-                            )
-                        }
-                    }
-                }
-    }
-
-    private fun toggleDirectory(path: WorkspacePath) {
-        val needsChildren = tree.toggle(path)
-        publish()
-        if (needsChildren) {
-            loadDirectory(path)
-        }
-    }
-
-    private fun loadDirectory(path: WorkspacePath) {
-        tree.setLoading(path, true)
-        publish()
-        useCases.listDirectory
-                .invoke(path)
-                .whenComplete { entries, error ->
-                    onClient {
-                        if (invalidated)
-                            return@onClient
-
-                        val failure = error.asWorkspaceErrorOrIoOrNull()
-                        if (failure != null) {
-                            tree.setLoading(path, false)
-                            emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(failure)))
-                        } else {
-                            tree.setChildren(path, entries.orEmpty())
-                        }
-                        publish()
-                    }
-                }
-    }
-
-    private fun refreshAfterCreate(path: WorkspacePath) {
-        val parent = path.parent()
-            ?: return
-
-        if (tree.entry(parent) == null) {
-            refreshWorkspace()
-        } else {
-            refreshDirectory(parent)
-        }
-    }
-
-    private fun refreshDirectory(path: WorkspacePath?) {
-        if (path == null) {
-            refreshWorkspace()
-            return
-        }
-
-        useCases.listDirectory
-                .invoke(path)
-                .whenComplete { entries, error ->
-                    onClient {
-                        if (invalidated)
-                            return@onClient
-
-                        val failure = error.asWorkspaceErrorOrIoOrNull()
-                        if (failure != null) {
-                            emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(failure)))
-                        } else {
-                            tree.setChildren(path, entries.orEmpty())
-                            publish()
-                        }
-                    }
-                }
-    }
-
-    private fun openFile(path: WorkspacePath) {
-        val existing = tabs.firstOrNull { it.path == path }
-        if (existing != null) {
-            activeId = existing.documentId
-            tree.select(path)
-            publish()
-            emit(WorkbenchEffect.FocusDocument(existing.documentId))
-            return
-        }
-
-        if (invalidated) {
-            emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(WorkspaceError.WorkspaceClosed())))
-            return
-        }
-
-        busy = true
-        publish()
-        useCases.openDocument
-                .invoke(path)
-                .whenComplete { result, error ->
-                    onClient {
-                        if (invalidated)
-                            return@onClient
-
-                        busy = false
-                        when (result) {
-                            is OpenDocumentResult.Opened -> {
-                                val alreadyOpen = tabs.firstOrNull { it.path == path }
-                                if (alreadyOpen != null) {
-                                    activeId = alreadyOpen.documentId
-                                } else {
-                                    val session = EditorSession(result.document.text, clipboard)
-                                    tabs += OpenTab(
-                                        documentId = session.documentId,
-                                        path = result.document.path,
-                                        session = session,
-                                        stamp = result.document.stamp,
-                                        readOnly = result.document.readOnly,
-                                    )
-                                    activeId = session.documentId
-                                    lastDirty[session.documentId] = false
-                                }
-                                tree.select(path)
-                                publish()
-                                emit(WorkbenchEffect.FocusDocument(activeId!!))
-                            }
-
-                            is OpenDocumentResult.Failed -> {
-                                publish()
-                                emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(result.error)))
-                            }
-
-                            null -> {
-                                publish()
-                                emit(
-                                    WorkbenchEffect.ShowMessage(
-                                        WorkspaceMessages.error(error.asWorkspaceErrorOrIo())
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-    }
-
-    private fun activate(documentId: DocumentId) {
-        val tab = tabs.firstOrNull { it.documentId == documentId }
-            ?: return
-
-        activeId = documentId
-        tree.select(tab.path)
-        publish()
-        emit(WorkbenchEffect.FocusDocument(documentId))
-    }
-
-    private fun closeDocument(documentId: DocumentId) {
-        val tab = tabs.firstOrNull { it.documentId == documentId }
-            ?: return
-
-        if (tab.session.isDirty) {
-            emit(
-                WorkbenchEffect.RequestConfirmation(
-                    ConfirmationRequest(
-                        kind = ConfirmationKind.CLOSE_DOCUMENT,
-                        title = UiText("screen.databench.unsaved"),
-                        message = UiText("screen.databench.unsaved.message", listOf(tab.name)),
-                        confirmLabel = UiText("screen.databench.unsaved.discard"),
-                        dangerous = true,
-                        documentId = documentId,
-                        path = tab.path,
-                    )
-                )
-            )
-            return
-        }
-
-        removeTab(documentId)
-    }
-
-    private fun removeTab(documentId: DocumentId) {
-        val index = tabs.indexOfFirst { it.documentId == documentId }
-        if (index < 0)
-            return
-
-        tabs.removeAt(index)
-        lastDirty.remove(documentId)
-        if (activeId == documentId) {
-            activeId = tabs.getOrNull(index)?.documentId
-                ?: tabs.lastOrNull()?.documentId
-        }
-        activeId?.let { id ->
-            tabs.firstOrNull { it.documentId == id }?.let { tree.select(it.path) }
-        }
-        publish()
-    }
-
-    private fun revertDocument(documentId: DocumentId, confirmed: Boolean) {
-        val tab = tabs.firstOrNull { it.documentId == documentId }
-            ?: return
-
-        if (tab.session.isDirty && !confirmed) {
-            emit(
-                WorkbenchEffect.RequestConfirmation(
-                    ConfirmationRequest(
-                        kind = ConfirmationKind.REVERT_DOCUMENT,
-                        title = UiText("screen.databench.revert"),
-                        message = UiText("screen.databench.revert.confirm", listOf(tab.name)),
-                        confirmLabel = UiText("screen.databench.revert"),
-                        dangerous = true,
-                        documentId = documentId,
-                        path = tab.path,
-                    )
-                )
-            )
-            return
-        }
-
-        val version = tab.session.documentVersion
-        val path = tab.path
-        busy = true
-        publish()
-        useCases.revertDocument
-                .invoke(path)
-                .whenComplete { result, error ->
-                    onClient {
-                        if (invalidated)
-                            return@onClient
-
-                        busy = false
-                        val current = tabs.firstOrNull { it.documentId == documentId }
-                        if (current == null) {
-                            publish()
-                            return@onClient
-                        }
-
-                        when (result) {
-                            is OpenDocumentResult.Opened -> {
-                                if (current.session.documentVersion != version) {
-                                    publish()
-                                    emit(
-                                        WorkbenchEffect.ShowMessage(
-                                            WorkspaceMessages.warning(
-                                                "message.databench.revert.changed",
-                                                current.name,
-                                            )
-                                        )
-                                    )
-                                    return@onClient
-                                }
-
-                                current.session.reload(result.document.text)
-                                current.stamp = result.document.stamp
-                                current.readOnly = result.document.readOnly
-                                lastDirty[documentId] = false
-                                publish()
-                            }
-
-                            is OpenDocumentResult.Failed -> {
-                                publish()
-                                emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(result.error)))
-                            }
-
-                            null -> {
-                                publish()
-                                emit(
-                                    WorkbenchEffect.ShowMessage(
-                                        WorkspaceMessages.error(error.asWorkspaceErrorOrIo())
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-    }
-
-    private fun saveAll() {
-        if (invalidated || busy)
-            return
-
-        val dirtyTabs = tabs.filter { it.session.isDirty }
-        if (dirtyTabs.isEmpty()) {
-            emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.info("message.databench.save.nothing")))
-            return
-        }
-
-        busy = true
-        publish()
-        val documents = dirtyTabs.map { tab ->
-            DocumentToSave(
-                documentId = tab.documentId,
-                path = tab.path,
-                text = tab.session.text,
-                stamp = tab.stamp,
-                readOnly = tab.readOnly,
-                dirty = true,
-            )
-        }
-        useCases.saveAllDocuments
-                .invoke(documents)
-                .whenComplete { result, error ->
-                    onClient {
-                        if (invalidated)
-                            return@onClient
-
-                        busy = false
-                        if (result == null) {
-                            publish()
-                            emit(
-                                WorkbenchEffect.ShowMessage(
-                                    WorkspaceMessages.error(error.asWorkspaceErrorOrIo())
-                                )
-                            )
-                            return@onClient
-                        }
-
-                        applySaveAll(result)
-                    }
-                }
-    }
-
-    private fun applySaveAll(result: SaveAllResult) {
-        result.outcomes.forEach { outcome ->
-            val tab = tabs.firstOrNull { it.documentId == outcome.documentId }
-            when (val saved = outcome.result) {
-                is DocumentSaveResult.Saved -> {
-                    tab?.stamp = saved.stamp
-                    tab?.session?.markSaved(outcome.text)
-                    lastDirty[outcome.documentId] = tab?.session?.isDirty ?: false
-                }
-
-                is DocumentSaveResult.Conflict -> emit(
-                    WorkbenchEffect.ShowMessage(
-                        WorkspaceMessages.error(
-                            WorkspaceError.Conflict("file changed on disk: ${outcome.path}")
-                        )
-                    )
-                )
-
-                is DocumentSaveResult.Failure -> emit(
-                    WorkbenchEffect.ShowMessage(WorkspaceMessages.error(saved.error))
-                )
-
-                is DocumentSaveResult.ReadOnly -> emit(
-                    WorkbenchEffect.ShowMessage(
-                        WorkspaceMessages.warning(
-                            "message.databench.save.read_only",
-                            outcome.path.toString(),
-                        )
-                    )
-                )
-            }
-        }
-        publish()
-        val failedNames = result.outcomes
-                .filter {
-                    it.result is DocumentSaveResult.Conflict
-                            || it.result is DocumentSaveResult.Failure
-                }
-                .map { it.path.fileName ?: it.path.toString() }
-        emit(
-            when {
-                failedNames.isNotEmpty() -> WorkbenchEffect.ShowMessage(
-                    WorkspaceMessages.warning(
-                        "message.databench.save.partial",
-                        result.savedCount.toString(),
-                        result.skippedReadOnlyCount.toString(),
-                        failedNames.joinToString(", "),
-                    )
-                )
-
-                else -> WorkbenchEffect.ShowMessage(
-                    WorkspaceMessages.info(
-                        "message.databench.save.done",
-                        result.savedCount.toString(),
-                        result.skippedReadOnlyCount.toString(),
-                    )
-                )
-            }
-        )
-    }
-
-    private fun activeTab(): OpenTab? =
-        activeId?.let { id -> tabs.firstOrNull { it.documentId == id } }
-
-    private fun buildState(): WorkbenchUiState =
-        WorkbenchUiState(
-            generation = generation,
-            workspace = workspaceState,
-            project = ProjectTreeUiState(
-                rows = tree.rows(),
-                selectedPath = tree.selectedPath,
-                scrollRow = treeScrollRow,
-            ),
-            tabs = tabs.map {
-                EditorTabUiState(
-                    documentId = it.documentId,
-                    path = it.path,
-                    name = it.name,
-                    dirty = it.session.isDirty,
-                    readOnly = it.readOnly,
-                )
-            },
-            activeDocumentId = activeId,
-            actions = buildActions(),
-            busy = busy,
-            revision = revision,
-        )
-
-    private fun buildActions(): WorkbenchActionState {
-        val valid = workspaceState is WorkspaceUiState.Ready
-        val selected = tree.selectedPath?.let(tree::entry)
-        val active = activeTab()
-        return WorkbenchActionState(
-            canRefresh = !invalidated
-                    && !busy,
-            canSaveAll = valid
-                    && tabs.any { it.session.isDirty },
-            canRevert = valid
-                    && active != null,
-            canCreateFile = valid
-                    && writablePack() != null,
-            canRename = valid
-                    && selected?.kind == EntryKind.FILE
-                    && !selected.readOnly
-                    && WorkspacePathRules.validateRename(selected.path) == null,
-            canDelete = valid
-                    && selected?.kind == EntryKind.FILE
-                    && !selected.readOnly
-                    && WorkspacePathRules.validateDelete(selected.path) == null,
-        )
-    }
-
-    private fun writablePack(): FileEntry? {
-        val selected = tree.selectedPath?.let(tree::entry)
-
-        if (selected != null) {
-            val root = tree.entry(WorkspacePath.packRoot(selected.path.packId))
-            if (root != null && !root.readOnly) {
-                return root
-            }
-        }
-
-        activeTab()?.let { tab ->
-            val root = tree.entry(WorkspacePath.packRoot(tab.path.packId))
-            if (root != null && !root.readOnly) {
-                return root
-            }
-        }
-
-        return tree.rows()
-                .asSequence()
+    fun search(query: String, mode: SearchMode): List<SearchResult> {
+        val actions = state.actionStates.values.toList()
+        val files = tree.rows()
                 .mapNotNull { it.path }
-                .filter { it.isPackRoot }
-                .mapNotNull(tree::entry)
-                .firstOrNull { !it.readOnly }
+                .filter { path -> tree.entry(path)?.isDirectory == false }
+        return SearchEverywhereModel.search(query, mode, actions, files, recentPaths.toList())
     }
 
-    private fun publish() {
+    fun executeSearchResult(result: SearchResult) {
+        result.actionId?.let {
+            performAction(it)
+            return
+        }
+        result.path?.let(::openFile)
+    }
+
+    fun actionForGesture(gesture: KeyGesture): ActionId? {
+        val actions = KeymapDefaults.bindings.keys + keymap.overrides.keys
+        return actions.firstOrNull { keymap.bindingFor(it) == gesture }
+    }
+
+    fun setKeymapBinding(
+        action: ActionId,
+        gesture: KeyGesture
+    ) {
+        keymap = keymap.withBinding(action, gesture)
+        persistSettings()
+        publish()
+    }
+
+    fun clearKeymapBinding(action: ActionId) {
+        keymap = keymap.withoutBinding(action)
+        persistSettings()
+        publish()
+    }
+
+    fun resetKeymap(action: ActionId) {
+        keymap = keymap.reset(action)
+        persistSettings()
+        publish()
+    }
+
+    fun resetAllKeymap() {
+        keymap = keymap.resetAll()
+        persistSettings()
+        publish()
+    }
+
+    fun resetLayout() {
+        updateLayout(ToolWindowLayoutState())
+    }
+
+    override fun performAction(actionId: ActionId) {
+        val available = actionAvailability(actionId, currentContext())
+        if (!available.enabled) {
+            emit(
+                WorkbenchEffect.ShowMessage(
+                    UiMessage(
+                        available.reason ?: UiText("message.databench.action.disabled"),
+                        MessageSeverity.WARNING,
+                    )
+                )
+            )
+            return
+        }
+        when (actionId) {
+            ActionIds.WORKSPACE_OPEN -> {
+                updateLayout(ToolWindowManager.show(layout, ToolWindowId.PROJECT))
+            }
+
+            ActionIds.WORKSPACE_REFRESH ->
+                refreshWorkspace()
+
+            ActionIds.DATAPACK_NEW ->
+                emit(WorkbenchEffect.OpenNewDataPack)
+
+            ActionIds.FILE_OPEN ->
+                selectedEntry()?.path?.let(::openFile)
+
+            ActionIds.FILE_NEW -> {
+                val pack = writablePackId() ?: return
+                emit(WorkbenchEffect.OpenNewFile(pack, initialNewPath()))
+            }
+
+            ActionIds.FILE_SAVE ->
+                activeDocument()?.let { saveDocuments(listOf(it)) }
+
+            ActionIds.FILE_SAVE_ALL ->
+                saveAll()
+
+            ActionIds.FILE_REVERT ->
+                activeDocument()?.let { revertDocument(it.documentId, false) }
+
+            ActionIds.FILE_RENAME ->
+                selectedEntry()?.path?.let {
+                    emit(WorkbenchEffect.OpenPathInput(PathInputMode.RENAME, it))
+                }
+
+            ActionIds.FILE_MOVE ->
+                selectedEntry()?.path?.let {
+                    emit(WorkbenchEffect.OpenPathInput(PathInputMode.MOVE, it))
+                }
+
+            ActionIds.FILE_DELETE ->
+                selectedEntry()?.path?.let(::requestDelete)
+
+            ActionIds.FILE_COPY_PATH ->
+                copyPath(false)
+
+            ActionIds.FILE_COPY_RESOURCE_ID ->
+                copyPath(true)
+
+            ActionIds.TAB_CLOSE ->
+                activeDocument()?.let { closeDocument(it.documentId) }
+
+            ActionIds.TAB_CLOSE_OTHERS ->
+                activeDocument()?.let { closeOthers(it.documentId) }
+
+            ActionIds.TAB_CLOSE_ALL ->
+                closeAll()
+
+            ActionIds.TAB_PIN ->
+                activeDocument()?.let { togglePin(it.documentId) }
+
+            ActionIds.EDITOR_SPLIT_RIGHT ->
+                activeDocument()?.let { splitRight(it.documentId) }
+
+            ActionIds.EDITOR_UNDO ->
+                dispatchEditor(EditorCommand.Undo)
+
+            ActionIds.EDITOR_REDO ->
+                dispatchEditor(EditorCommand.Redo)
+
+            ActionIds.EDITOR_CUT ->
+                dispatchEditor(EditorCommand.Cut)
+
+            ActionIds.EDITOR_COPY ->
+                dispatchEditor(EditorCommand.Copy)
+
+            ActionIds.EDITOR_PASTE ->
+                dispatchEditor(EditorCommand.Paste)
+
+            ActionIds.EDITOR_SELECT_ALL ->
+                dispatchEditor(EditorCommand.SelectAll)
+
+            ActionIds.NAVIGATION_SEARCH_EVERYWHERE ->
+                emit(WorkbenchEffect.OpenSearch(SearchMode.ALL))
+
+            ActionIds.NAVIGATION_FIND_ACTION ->
+                emit(WorkbenchEffect.OpenSearch(SearchMode.ACTIONS))
+
+            ActionIds.NAVIGATION_GO_TO_FILE ->
+                emit(WorkbenchEffect.OpenSearch(SearchMode.FILES))
+
+            ActionIds.NAVIGATION_RECENT_FILES ->
+                emit(WorkbenchEffect.OpenSearch(SearchMode.RECENT))
+
+            ActionIds.NAVIGATION_NEXT_PROBLEM ->
+                moveProblem(1)
+
+            ActionIds.NAVIGATION_PREVIOUS_PROBLEM ->
+                moveProblem(-1)
+
+            ActionIds.PROJECT_EXPAND_ALL ->
+                expandAll()
+
+            ActionIds.PROJECT_COLLAPSE_ALL -> {
+                tree.rows().mapNotNull { it.path }.forEach(tree::collapse)
+                publish()
+            }
+
+            ActionIds.SETTINGS_OPEN,
+            ActionIds.KEYMAP_OPEN ->
+                emit(WorkbenchEffect.OpenSettings)
+
+            ActionIds.VIEW_RESET_LAYOUT -> {
+                resetLayout()
+            }
+
+            ActionIds.VIEW_TOGGLE_STRIPE_LABELS ->
+                updateLayout(ToolWindowManager.toggleShowLabels(layout))
+
+            ActionIds.VIEW_TOGGLE_BREADCRUMBS ->
+                updateLayout(ToolWindowManager.cycleNavigationBar(layout))
+
+            ActionIds.VIEW_HIDE_ALL_WINDOWS ->
+                updateLayout(ToolWindowManager.toggleAll(layout))
+
+            ActionIds.KEYMAP_RESET -> {
+                keymap = keymap.resetAll()
+                persistSettings()
+                emit(
+                    WorkbenchEffect.ShowMessage(
+                        UiMessage(UiText("message.databench.keymap.reset"), MessageSeverity.INFO)
+                    )
+                )
+                publish()
+            }
+
+            ActionIds.DEBUG_THEME_PREVIEW ->
+                emit(WorkbenchEffect.OpenThemePreview)
+
+            ActionIds.DEBUG_ACTION_INSPECTOR ->
+                emit(WorkbenchEffect.OpenActionInspector)
+
+            else -> ToolWindowId.forAction(actionId)?.let { id ->
+                if (layout.isVisible(id)) {
+                    updateLayout(ToolWindowManager.hide(layout, id))
+                } else {
+                    updateLayout(ToolWindowManager.show(layout, id))
+                }
+            } ?: Unit
+        }
+    }
+
+    private fun dispatchEditor(command: EditorCommand) {
+        val editor = activeEditor ?: return
+        editor.controller.dispatch(command)
+        syncEditorState()
+        publish()
+    }
+
+    private fun copyPath(resourceId: Boolean) {
+        val path = selectedEntry()?.path ?: activeDocument()?.path ?: return
+        val text = if (resourceId) resourceId(path) ?: return else path.toString()
+        clipboard.write(text)
+        emit(
+            WorkbenchEffect.ShowMessage(
+                UiMessage(
+                    UiText(
+                        if (resourceId) "message.databench.copy.resourceId"
+                        else "message.databench.copy.path",
+                        text,
+                    ),
+                    MessageSeverity.INFO,
+                )
+            )
+        )
+    }
+
+    private fun updateLayout(next: ToolWindowLayoutState) {
+        layout = next.normalized()
+        persistSettings()
+        publish()
+    }
+
+    internal fun persistSettings() {
+        settings = settings.copy(
+            layout = layout,
+            keymap = keymap,
+            editorSplitEnabled = editorSplitEnabled,
+            editorSplitFraction = editorSplitFraction,
+            recentFiles = recentPaths.map { it.toString() },
+        ).normalized()
+        settingsStore?.save(settings)
+    }
+
+    internal fun publish() {
         revision++
         state = buildState()
         observers.forEach { observer ->
@@ -816,15 +657,15 @@ class WorkbenchViewModel(
         }
     }
 
-    private fun emit(effect: WorkbenchEffect) {
+    internal fun emit(effect: WorkbenchEffect) {
         effects += effect
     }
 
-    private fun onClient(action: () -> Unit) {
+    internal fun onClient(action: () -> Unit) {
         clientExecutor.execute(action)
     }
 
-    private fun Throwable?.asWorkspaceErrorOrIoOrNull(): WorkspaceError? {
+    internal fun Throwable?.asWorkspaceErrorOrIoOrNull(): WorkspaceError? {
         if (this == null)
             return null
 
@@ -832,7 +673,13 @@ class WorkbenchViewModel(
         return cause.asWorkspaceError()
     }
 
-    private fun Throwable?.asWorkspaceErrorOrIo(): WorkspaceError =
+    internal fun Throwable?.asWorkspaceErrorOrIo(): WorkspaceError =
         asWorkspaceErrorOrIoOrNull() ?: WorkspaceError.Io("empty operation result")
+
+    companion object {
+
+        internal const val MAX_RECENT_FILES = 20
+
+    }
 
 }

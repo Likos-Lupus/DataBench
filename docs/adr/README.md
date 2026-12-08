@@ -15,20 +15,21 @@ and mark the old ADR as Superseded.
 
 ## ADR Index
 
-| ADR                                                  | Title                                | Current status | Primary impact                                               |
-|:-----------------------------------------------------|:-------------------------------------|:---------------|:-------------------------------------------------------------|
-| [0001](0001-product-scope-and-mvp.md)                | Product Scope and MVP Boundary       | Proposed       | Single-player first; no remote server in MVP                 |
-| [0002](0002-platform-topology.md)                    | Dual-Loader Platform Topology        | Accepted       | common + Fabric + NeoForge, with thin platform entrypoints   |
-| [0003](0003-build-toolchain-and-kotlin-runtime.md)   | Build Toolchain and Kotlin Runtime   | Accepted / P0  | JDK, Gradle, Kotlin, Stonecutter, and Loader versions        |
-| [0004](0004-project-layout-and-module-boundaries.md) | Project Layout and Module Boundaries | Accepted / P1  | Three modules plus two Loader cells (amended by 0012)        |
-| [0005](0005-document-model-and-text-offsets.md)      | Document Model and Text Offsets      | Proposed       | UTF-16 offsets, Gap Buffer, single caret                     |
-| [0006](0006-minecraft-ui-and-input.md)               | Minecraft UI and Input               | Accepted / P0  | GuiGraphicsExtractor, IME, clipboard                         |
-| [0007](0007-workspace-and-file-safety.md)            | Workspace and File Safety            | Accepted / P0  | Current-world datapacks, path jail, atomic writes            |
-| [0008](0008-language-analysis.md)                    | Language Analysis Strategy           | Accepted / P0  | Brigadier, JSON CST, Codec                                   |
-| [0009](0009-threading-and-async.md)                  | Threading and Async Model            | Proposed       | UI/Server/worker boundaries; no default coroutine dependency |
-| [0010](0010-testing-and-release.md)                  | Testing, CI, and Release Gates       | Proposed       | Dual-Loader, data-safety, and end-to-end tests               |
-| [0011](0011-remote-and-paper-deferral.md)            | Deferring Remote Servers and Paper   | Proposed       | Remote protocol, Paper, LSP, etc. excluded from MVP          |
-| [0012](0012-application-and-presentation-layers.md)  | Application and Presentation Layers  | Accepted / P4  | Pure-JVM use cases and MVVM state; common is the adapter     |
+| ADR                                                  | Title                                   | Current status | Primary impact                                               |
+|:-----------------------------------------------------|:----------------------------------------|:---------------|:-------------------------------------------------------------|
+| [0001](0001-product-scope-and-mvp.md)                | Product Scope and MVP Boundary          | Proposed       | Single-player first; no remote server in MVP                 |
+| [0002](0002-platform-topology.md)                    | Dual-Loader Platform Topology           | Accepted       | common + Fabric + NeoForge, with thin platform entrypoints   |
+| [0003](0003-build-toolchain-and-kotlin-runtime.md)   | Build Toolchain and Kotlin Runtime      | Accepted / P0  | JDK, Gradle, Kotlin, Stonecutter, and Loader versions        |
+| [0004](0004-project-layout-and-module-boundaries.md) | Project Layout and Module Boundaries    | Accepted / P1  | Three modules plus two Loader cells (amended by 0012)        |
+| [0005](0005-document-model-and-text-offsets.md)      | Document Model and Text Offsets         | Proposed       | UTF-16 offsets, Gap Buffer, single caret                     |
+| [0006](0006-minecraft-ui-and-input.md)               | Minecraft UI and Input                  | Accepted / P0  | GuiGraphicsExtractor, IME, clipboard                         |
+| [0007](0007-workspace-and-file-safety.md)            | Workspace and File Safety               | Accepted / P0  | Current-world datapacks, path jail, atomic writes            |
+| [0008](0008-language-analysis.md)                    | Language Analysis Strategy              | Accepted / P0  | Brigadier, JSON CST, Codec                                   |
+| [0009](0009-threading-and-async.md)                  | Threading and Async Model               | Proposed       | UI/Server/worker boundaries; no default coroutine dependency |
+| [0010](0010-testing-and-release.md)                  | Testing, CI, and Release Gates          | Proposed       | Dual-Loader, data-safety, and end-to-end tests               |
+| [0011](0011-remote-and-paper-deferral.md)            | Deferring Remote Servers and Paper      | Proposed       | Remote protocol, Paper, LSP, etc. excluded from MVP          |
+| [0012](0012-application-and-presentation-layers.md)  | Application and Presentation Layers     | Accepted / P4  | Pure-JVM use cases and MVVM state; common is the adapter     |
+| [0013](0013-workbench-chrome-and-actions.md)         | Workbench Chrome, Tool Windows, Actions | Accepted / P5  | Six-zone tool windows, action system, keymap, settings       |
 
 ## Decision Rules
 

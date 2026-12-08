@@ -6,6 +6,9 @@ import top.likoslupus.databench.application.port.WorkspacePort
 import top.likoslupus.databench.application.usecase.*
 import top.likoslupus.databench.core.editor.EmptyClipboard
 import top.likoslupus.databench.core.workspace.model.*
+import top.likoslupus.databench.presentation.action.ActionIds
+import top.likoslupus.databench.presentation.settings.WorkbenchSettings
+import top.likoslupus.databench.presentation.settings.WorkbenchSettingsStore
 import top.likoslupus.databench.presentation.state.WorkspaceUiState
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
@@ -202,7 +205,81 @@ class WorkbenchViewModelTest {
         })
     }
 
-    private fun viewModel(port: WorkspacePort): WorkbenchViewModel {
+    @Test
+    fun saveAllActionUsesTheRegisteredActionPath() {
+        val port = FakeWorkspacePort()
+        val viewModel = viewModel(port)
+        viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
+        viewModel.dispatch(WorkbenchIntent.OpenFile(file))
+        viewModel.activeEditor!!.controller.insertText("changed")
+        viewModel.syncEditorState()
+
+        viewModel.dispatch(WorkbenchIntent.PerformAction(ActionIds.FILE_SAVE_ALL))
+
+        assertEquals(1, port.writes.size)
+        assertFalse(viewModel.state.tabs.single().dirty)
+    }
+
+    @Test
+    fun toolWindowActionTogglesVisibility() {
+        val viewModel = viewModel(FakeWorkspacePort())
+        viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
+
+        assertEquals(
+            ToolWindowId.PROBLEMS,
+            viewModel.state.layout.zone(ToolWindowZone.BOTTOM_LEFT).open
+        )
+
+        viewModel.dispatch(WorkbenchIntent.PerformAction(ActionIds.TOOLWINDOW_PROBLEMS))
+        assertNull(viewModel.state.layout.zone(ToolWindowZone.BOTTOM_LEFT).open)
+
+        viewModel.dispatch(WorkbenchIntent.PerformAction(ActionIds.TOOLWINDOW_PROBLEMS))
+        assertEquals(
+            ToolWindowId.PROBLEMS,
+            viewModel.state.layout.zone(ToolWindowZone.BOTTOM_LEFT).open
+        )
+    }
+
+    @Test
+    fun layoutChangesArePersisted() {
+        val store = RecordingSettingsStore()
+        val viewModel = viewModel(FakeWorkspacePort(), store)
+
+        viewModel.dispatch(WorkbenchIntent.ShowToolWindow(ToolWindowId.OUTPUT))
+
+        assertEquals(
+            ToolWindowId.OUTPUT,
+            store.saved.last().layout.zone(ToolWindowZone.BOTTOM_RIGHT).open
+        )
+    }
+
+    @Test
+    fun splitEditorSharesDocumentButNotCaret() {
+        val viewModel = viewModel(FakeWorkspacePort())
+        viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
+        viewModel.dispatch(WorkbenchIntent.OpenFile(file))
+        val primary = viewModel.activeEditor!!
+        primary.controller.setCaret(0)
+
+        viewModel.dispatch(WorkbenchIntent.SplitRight(viewModel.state.tabs.single().documentId))
+
+        val secondary = viewModel.activeEditor!!
+        assertNotSame(primary, secondary)
+        primary.controller.setCaret(1)
+        secondary.controller.setCaret(3)
+        assertEquals(1, primary.controller.selection.caret)
+        assertEquals(3, secondary.controller.selection.caret)
+
+        primary.controller.insertText("x")
+        assertTrue(secondary.text.contains("x"))
+        assertTrue(viewModel.state.editorSplitEnabled)
+        assertEquals(2, viewModel.state.editorGroups.count { it.tabs.isNotEmpty() })
+    }
+
+    private fun viewModel(
+        port: WorkspacePort,
+        store: WorkbenchSettingsStore? = null,
+    ): WorkbenchViewModel {
         val openDocument = OpenDocument(port)
         return WorkbenchViewModel(
             generation = 1,
@@ -215,10 +292,25 @@ class WorkbenchViewModelTest {
                 revertDocument = RevertDocument(openDocument),
                 saveAllDocuments = SaveAllDocuments(SaveDocument(port)),
                 createFile = CreateFile(port),
+                createDataPack = CreateDataPack(port),
                 renameFile = RenameFile(port),
                 deleteFile = DeleteFile(port),
             ),
+            settingsStore = store,
         )
+    }
+
+    private class RecordingSettingsStore : WorkbenchSettingsStore {
+
+        val saved = ArrayList<WorkbenchSettings>()
+
+        override fun load(): WorkbenchSettings =
+            WorkbenchSettings()
+
+        override fun save(settings: WorkbenchSettings) {
+            saved += settings
+        }
+
     }
 
     private class FakeWorkspacePort : WorkspacePort {
@@ -244,7 +336,7 @@ class WorkbenchViewModelTest {
 
         override fun read(path: WorkspacePath): CompletionStage<FileContent> {
             val queue = readQueue[path]
-            if (queue != null && queue.isNotEmpty()) {
+            if (!queue.isNullOrEmpty()) {
                 return queue.removeFirst()
             }
             return CompletableFuture.completedFuture(
@@ -278,6 +370,20 @@ class WorkbenchViewModelTest {
         override fun create(
             path: WorkspacePath,
             content: ByteArray,
+        ): CompletionStage<WriteResult> =
+            CompletableFuture.completedFuture(
+                WriteResult.Success(
+                    FileStamp.Present(
+                        1,
+                        2,
+                        "hash"
+                    )
+                )
+            )
+
+        override fun createPack(
+            packId: PackId,
+            metadata: ByteArray,
         ): CompletionStage<WriteResult> =
             CompletableFuture.completedFuture(
                 WriteResult.Success(

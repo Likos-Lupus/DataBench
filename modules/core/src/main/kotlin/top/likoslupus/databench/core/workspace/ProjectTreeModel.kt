@@ -129,7 +129,7 @@ class ProjectTreeModel {
         val result = ArrayList<TreeRow>()
         result += TreeRow(
             path = null,
-            label = "World",
+            label = "Workspace",
             depth = 0,
             isDirectory = true,
             readOnly = false,
