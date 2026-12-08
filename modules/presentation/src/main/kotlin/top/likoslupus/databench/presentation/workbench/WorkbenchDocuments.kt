@@ -5,10 +5,11 @@ import top.likoslupus.databench.application.workspace.DocumentToSave
 import top.likoslupus.databench.application.workspace.OpenDocumentResult
 import top.likoslupus.databench.application.workspace.SaveAllResult
 import top.likoslupus.databench.core.document.DocumentId
+import top.likoslupus.databench.core.document.EditorDocument
 import top.likoslupus.databench.core.workspace.model.WorkspaceError
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
+import top.likoslupus.databench.presentation.editor.EditorDocumentSession
 import top.likoslupus.databench.presentation.editor.EditorGroupId
-import top.likoslupus.databench.presentation.editor.EditorSession
 import top.likoslupus.databench.presentation.state.MessageSeverity
 import top.likoslupus.databench.presentation.state.UiMessage
 import top.likoslupus.databench.presentation.state.UiText
@@ -34,14 +35,11 @@ internal fun WorkbenchViewModel.saveDocuments(targets: List<WorkbenchViewModel.O
     publish()
     val toSave = targets
             .sortedBy { it.path.toString() }
-            .mapNotNull { document ->
-                val session = document.sessions[activeGroup]
-                    ?: document.sessions.values.firstOrNull()
-                    ?: return@mapNotNull null
+            .map { document ->
                 DocumentToSave(
                     documentId = document.documentId,
                     path = document.path,
-                    text = session.text,
+                    text = document.session.text,
                     stamp = document.stamp,
                     readOnly = document.readOnly,
                     dirty = isDirty(document),
@@ -73,7 +71,7 @@ internal fun WorkbenchViewModel.applySaveAll(result: SaveAllResult) {
         when (val save = outcome.result) {
             is DocumentSaveResult.Saved -> {
                 document.stamp = save.stamp
-                document.sessions.values.forEach { it.markSaved(outcome.text) }
+                document.session.markSaved(outcome.text)
             }
 
             is DocumentSaveResult.ReadOnly -> {
@@ -188,20 +186,28 @@ internal fun WorkbenchViewModel.openFile(path: WorkspacePath) {
                     }
 
                     val opened = (result as OpenDocumentResult.Opened).document
-                    val primary = EditorSession(opened.text, clipboard)
+                    val documentSession = EditorDocumentSession(
+                        document = EditorDocument(opened.text),
+                        baselineText = opened.text,
+                        readOnly = opened.readOnly,
+                    )
                     val document = WorkbenchViewModel.OpenDocumentState(
-                        documentId = primary.documentId,
                         path = opened.path,
                         stamp = opened.stamp,
                         readOnly = opened.readOnly,
-                        sessions = linkedMapOf(EditorGroupId.PRIMARY to primary),
+                        session = documentSession,
                     )
                     documents[document.documentId] = document
                     addToGroup(document, activeGroup)
+                    documentSession.views[EditorGroupId.PRIMARY]?.let {
+                        it.setSettings(editorSettings)
+                        it.ensureDerived()
+                    }
                     rememberRecent(document.path)
                     pendingProblem?.takeIf { it.path == document.path }?.let { problem ->
                         problem.range?.let { range ->
-                            primary.controller.setSelection(range.start, range.end)
+                            documentSession.views[EditorGroupId.PRIMARY]
+                                    ?.controller?.setSelection(range.start, range.end)
                         }
                         pendingProblem = null
                     }
@@ -215,19 +221,17 @@ internal fun WorkbenchViewModel.addToGroup(
     document: WorkbenchViewModel.OpenDocumentState,
     group: EditorGroupId
 ) {
-    val session = document.sessions.getOrPut(group) {
-        val source = document.sessions.values.first()
-        EditorSession.viewOf(source, clipboard).also {
-            it.markSaved(source.baselineText)
-        }
-    }
+    val view = document.session.view(group, clipboard, document.path)
+    view.setSettings(editorSettings)
+    view.controller.readOnly = document.session.readOnly || document.readOnly
+    view.ensureDerived()
     val groupState = groups.getValue(group)
     if (document.documentId !in groupState.documents) {
         groupState.documents += document.documentId
     }
     groupState.activeId = document.documentId
     activeGroup = group
-    lastDirty[document.documentId] = session.isDirty
+    lastDirty[document.documentId] = document.session.isDirty
 }
 
 internal fun WorkbenchViewModel.activate(documentId: DocumentId, group: EditorGroupId) {
@@ -363,6 +367,7 @@ internal fun WorkbenchViewModel.unsplit() {
     val secondary = groups.getValue(EditorGroupId.SECONDARY)
     secondary.documents.forEach { id ->
         documents[id]?.let { addToGroup(it, EditorGroupId.PRIMARY) }
+        documents[id]?.session?.closeView(EditorGroupId.SECONDARY)
     }
     secondary.documents.clear()
     secondary.activeId = null
@@ -408,7 +413,7 @@ internal fun WorkbenchViewModel.revertDocument(documentId: DocumentId, confirmed
         return
     }
 
-    val version = document.sessions.values.first().documentVersion
+    val version = document.session.documentVersion
     busy = true
     publish()
     useCases.revertDocument
@@ -441,7 +446,7 @@ internal fun WorkbenchViewModel.revertDocument(documentId: DocumentId, confirmed
                         return@onClient
                     }
 
-                    if (document.sessions.values.any { it.documentVersion != version }) {
+                    if (document.session.documentVersion != version) {
                         emit(
                             WorkbenchEffect.ShowMessage(
                                 WorkspaceMessages.warning(
@@ -457,7 +462,8 @@ internal fun WorkbenchViewModel.revertDocument(documentId: DocumentId, confirmed
                     val opened = (result as OpenDocumentResult.Opened).document
                     document.stamp = opened.stamp
                     document.readOnly = opened.readOnly
-                    document.sessions.values.forEach { it.reload(opened.text) }
+                    document.session.readOnly = opened.readOnly
+                    document.session.reload(opened.text)
                     logOutput(
                         "File",
                         UiText("output.databench.file.reverted", document.path.toString()),
@@ -467,8 +473,8 @@ internal fun WorkbenchViewModel.revertDocument(documentId: DocumentId, confirmed
             }
 }
 
-internal fun WorkbenchViewModel.isDirty(document: WorkbenchViewModel.OpenDocumentState): Boolean =
-    document.sessions.values.any { it.isDirty }
+internal fun isDirty(document: WorkbenchViewModel.OpenDocumentState): Boolean =
+    document.session.isDirty
 
 internal fun WorkbenchViewModel.activeDocument(): WorkbenchViewModel.OpenDocumentState? =
     groups.getValue(activeGroup).activeId?.let(documents::get)
@@ -486,10 +492,7 @@ internal fun WorkbenchViewModel.rememberRecent(path: WorkspacePath) {
 
 fun WorkbenchViewModel.discardAll() {
     documents.values.forEach { document ->
-        document.sessions.values.firstOrNull()?.let { session ->
-            val text = session.baselineText
-            document.sessions.values.forEach { it.reload(text) }
-        }
+        document.session.revertToBaseline()
     }
     lastDirty.clear()
     publish()

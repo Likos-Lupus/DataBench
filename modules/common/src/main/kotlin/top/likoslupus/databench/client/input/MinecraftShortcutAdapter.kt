@@ -22,6 +22,9 @@ object MinecraftShortcutAdapter {
     fun isShift(key: Int): Boolean =
         key == GLFW.GLFW_KEY_LEFT_SHIFT || key == GLFW.GLFW_KEY_RIGHT_SHIFT
 
+    fun strokeFor(key: Int, modifiers: Int): KeyStroke? =
+        toGesture(key, modifiers)?.stroke
+
     fun isModifier(key: Int): Boolean =
         key == GLFW.GLFW_KEY_LEFT_SHIFT ||
                 key == GLFW.GLFW_KEY_RIGHT_SHIFT ||
@@ -95,6 +98,9 @@ object MinecraftShortcutAdapter {
             GLFW.GLFW_KEY_DELETE -> KeyToken.DELETE
             GLFW.GLFW_KEY_BACKSPACE -> KeyToken.BACKSPACE
             GLFW.GLFW_KEY_INSERT -> KeyToken.INSERT
+            GLFW.GLFW_KEY_MINUS -> KeyToken.MINUS
+            GLFW.GLFW_KEY_EQUAL -> KeyToken.EQUALS
+            GLFW.GLFW_KEY_PERIOD -> KeyToken.PERIOD
             else -> null
         }
 

@@ -141,8 +141,27 @@ internal fun WorkbenchViewModel.actionAvailability(
         ActionIds.EDITOR_PASTE ->
             availability(editorReady)
 
-        ActionIds.EDITOR_SELECT_ALL ->
+        ActionIds.EDITOR_SELECT_ALL,
+        ActionIds.EDITOR_FIND,
+        ActionIds.EDITOR_REPLACE,
+        ActionIds.EDITOR_FIND_NEXT,
+        ActionIds.EDITOR_FIND_PREVIOUS,
+        ActionIds.EDITOR_ADD_CARET_ABOVE,
+        ActionIds.EDITOR_ADD_CARET_BELOW,
+        ActionIds.EDITOR_SELECT_NEXT_OCCURRENCE,
+        ActionIds.EDITOR_CLEAR_CARETS,
+        ActionIds.EDITOR_FOLD,
+        ActionIds.EDITOR_UNFOLD,
+        ActionIds.EDITOR_COLLAPSE_ALL,
+        ActionIds.EDITOR_EXPAND_ALL ->
             availability(editorReady)
+
+        ActionIds.EDITOR_DELETE_LINE,
+        ActionIds.EDITOR_DUPLICATE,
+        ActionIds.EDITOR_JOIN_LINES,
+        ActionIds.EDITOR_INDENT,
+        ActionIds.EDITOR_UNINDENT ->
+            availability(editorReady && !active.readOnly)
 
         ActionIds.NAVIGATION_SEARCH_EVERYWHERE,
         ActionIds.NAVIGATION_FIND_ACTION,

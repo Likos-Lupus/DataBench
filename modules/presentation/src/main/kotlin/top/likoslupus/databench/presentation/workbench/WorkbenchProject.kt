@@ -125,7 +125,12 @@ fun WorkbenchViewModel.renameFile(
                             is FileOperationResult.Renamed -> {
                                 documents.values
                                         .filter { it.path == result.source }
-                                        .forEach { it.path = result.target }
+                                        .forEach { document ->
+                                            document.path = result.target
+                                            document.sessions.values.forEach {
+                                                it.updatePath(result.target)
+                                            }
+                                        }
                                 refreshDirectory(result.target.parent())
                                 logOutput(
                                     "File",

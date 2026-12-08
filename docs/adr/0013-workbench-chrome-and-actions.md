@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted / P5.
+Accepted / P5; amended in P6 (editor actions).
 
 ## Context
 
@@ -85,6 +85,22 @@ are original 16x16 PNG files under `assets/databench/textures/gui/icons/`, rende
   registered as disabled with a localized reason.
 - Split editor groups share one document but keep per-group caret and scroll state; richer
   per-document editor features remain P6 work.
+
+## P6 Amendment — editor actions and inline Find/Replace
+
+P6 extends the existing Action System rather than adding a second action layer. Find in File,
+Replace in File, Find Next/Previous, Delete Line, Duplicate Line or Selection, Join Lines,
+Indent/Unindent, Add Caret Above/Below, Select Next Occurrence, Clear Secondary Carets, Fold,
+Unfold, Collapse All and Expand All have stable action ids and localized labels.
+
+Shortcuts were verified against the installed IntelliJ IDEA 2026.3 Windows/Linux keymap
+(`keymaps/$default.xml`): `Ctrl+F`, `Ctrl+R`, `F3`, `Shift+F3`, `Ctrl+Y`, `Ctrl+D`,
+`Ctrl+Shift+J`, `Alt+J`, `Alt+Shift+J`, `Ctrl+Minus`, `Ctrl+Equals`, their `Ctrl+Shift` variants,
+and double `Ctrl+Up`/double `Ctrl+Down` for cloning carets. Ctrl+Y is no longer a redo binding.
+
+Find and Replace are an inline bar inside the editor viewport, not a bottom tool window. Escape is
+contextual: it closes the inline bar, cancels IME composition or clears secondary carets before it
+closes the workbench.
 
 ## Verification
 

@@ -30,4 +30,19 @@ object ColorTokens {
     const val SCROLLBAR = 0xFF4E5157.toInt()
     const val TOOLTIP_BACKGROUND = 0xFF2B2D30.toInt()
 
+    const val SYNTAX_COMMAND = 0xFFFFC66D.toInt()
+    const val SYNTAX_KEYWORD = 0xFFCC7832.toInt()
+    const val SYNTAX_STRING = 0xFF6A8759.toInt()
+    const val SYNTAX_ESCAPE = 0xFFCC7832.toInt()
+    const val SYNTAX_NUMBER = 0xFF6897BB.toInt()
+    const val SYNTAX_COMMENT = 0xFF7A7E85.toInt()
+    const val SYNTAX_RESOURCE = 0xFF9876AA.toInt()
+    const val SYNTAX_SELECTOR = 0xFF56A8F5.toInt()
+    const val SYNTAX_PROPERTY = 0xFF9876AA.toInt()
+    const val SYNTAX_PUNCTUATION = 0xFFA9B7C6.toInt()
+    const val SYNTAX_OPERATOR = 0xFFA9B7C6.toInt()
+    const val SEARCH_MATCH = 0x553F5F3F
+    const val ACTIVE_SEARCH_MATCH = 0x886B5B2B.toInt()
+    const val BRACKET_MATCH = 0x663A5A7A
+
 }

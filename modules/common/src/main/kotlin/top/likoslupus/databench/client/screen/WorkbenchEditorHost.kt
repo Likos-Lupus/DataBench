@@ -2,12 +2,17 @@ package top.likoslupus.databench.client.screen
 
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.components.AbstractWidget
+import top.likoslupus.databench.client.editor.EditorFindBar
 import top.likoslupus.databench.client.theme.SizeTokens
 import top.likoslupus.databench.client.widget.CodeEditorWidget
 import top.likoslupus.databench.client.widget.TabStrip
 import top.likoslupus.databench.core.document.DocumentId
 import top.likoslupus.databench.presentation.action.ActionIds
+import top.likoslupus.databench.presentation.action.ActionScope
 import top.likoslupus.databench.presentation.editor.EditorGroupId
+import top.likoslupus.databench.presentation.editor.EditorIntent
+import top.likoslupus.databench.presentation.editor.EditorViewModel
+import top.likoslupus.databench.presentation.keymap.KeyGesture
 import top.likoslupus.databench.presentation.state.WorkbenchUiState
 import top.likoslupus.databench.presentation.workbench.WorkbenchIntent
 import top.likoslupus.databench.presentation.workbench.WorkbenchRect
@@ -26,6 +31,7 @@ internal class WorkbenchEditorHost(
 
     private val tabStrips = HashMap<EditorGroupId, TabStrip>()
     private val editors = HashMap<EditorGroupId, Pair<DocumentId, CodeEditorWidget>>()
+    private val findBars = HashMap<EditorGroupId, Pair<EditorViewModel, EditorFindBar>>()
 
     private var draggingSplit = false
     private var splitStartX = 0
@@ -34,6 +40,7 @@ internal class WorkbenchEditorHost(
     fun reset() {
         tabStrips.clear()
         editors.clear()
+        findBars.clear()
         draggingSplit = false
     }
 
@@ -64,11 +71,13 @@ internal class WorkbenchEditorHost(
         tabStrips.keys.filter { it !in groups }.toList().forEach { group ->
             tabStrips.remove(group)?.let(removeWidget)
             editors.remove(group)?.second?.let(removeWidget)
+            findBars.remove(group)?.second?.let(removeWidget)
         }
         groups.forEach { group ->
             val rect = groupRects.getValue(group)
             ensureTabStrip(group, rect)
             ensureEditor(group, rect, state)
+            ensureFindBar(group, rect)
         }
     }
 
@@ -82,12 +91,60 @@ internal class WorkbenchEditorHost(
         editors.values.any { it.second.isImeComposing }
 
     fun anyEditorFocused(): Boolean =
-        editors.values.any { it.second.isFocused }
+        editors.values.any { it.second.isFocused } ||
+                findBars.values.any { it.second.isFocused }
+
+    fun handleEscape(): Boolean {
+        findBars.entries.firstOrNull { it.value.first.search.visible }?.let { (group, pair) ->
+            val (view, bar) = pair
+            view.apply(EditorIntent.CloseFind)
+            findBars.remove(group)
+            removeWidget(bar)
+            viewModel.syncEditorState()
+            viewModel.refreshStatus()
+            requestFocus(editor(group) ?: bar)
+            return true
+        }
+
+        val activeGroup = viewModel.state.activeGroup
+        val widget = editor(activeGroup)
+        if (widget != null && widget.isImeComposing) {
+            widget.cancelIme()
+            return true
+        }
+
+        val active = viewModel.activeEditor
+        if (active != null && active.controller.selections.selections.size > 1) {
+            active.execute(top.likoslupus.databench.core.editor.EditorCommand.ClearSecondaryCarets)
+            viewModel.syncEditorState()
+            viewModel.refreshStatus()
+            return true
+        }
+
+        return false
+    }
+
+    fun cancelIme(): Boolean =
+        activeEditor().let {
+            when {
+                it == null -> false
+                !it.isImeComposing -> false
+                else -> {
+                    it.cancelIme()
+                    true
+                }
+            }
+        }
+
 
     fun editorDocument(group: EditorGroupId): DocumentId? =
         editors[group]?.first
 
-    fun beginSplitDrag(mouseX: Int, mouseY: Int, editorRect: WorkbenchRect): Boolean {
+    fun beginSplitDrag(
+        mouseX: Int,
+        mouseY: Int,
+        editorRect: WorkbenchRect
+    ): Boolean {
         val state = viewModel.state
         if (!state.editorSplitEnabled) return false
         val divider = editorRect.x + (editorRect.width * state.editorSplitFraction).toInt()
@@ -99,19 +156,27 @@ internal class WorkbenchEditorHost(
         return true
     }
 
-    fun dragSplit(mouseX: Int, editorRect: WorkbenchRect): Boolean {
-        if (!draggingSplit) return false
-        val fraction = splitStartFraction +
-                (mouseX - splitStartX) / editorRect.width.toDouble()
-        viewModel.dispatch(WorkbenchIntent.SetEditorSplitFraction(fraction))
-        return true
-    }
+    fun dragSplit(mouseX: Int, editorRect: WorkbenchRect): Boolean =
+        when {
+            !draggingSplit -> false
+            else -> {
+                viewModel.dispatch(
+                    WorkbenchIntent.SetEditorSplitFraction(
+                        splitStartFraction + (mouseX - splitStartX) / editorRect.width.toDouble()
+                    )
+                )
+                true
+            }
+        }
 
-    fun endSplitDrag(): Boolean {
-        if (!draggingSplit) return false
-        draggingSplit = false
-        return true
-    }
+    fun endSplitDrag(): Boolean =
+        when {
+            !draggingSplit -> false
+            else -> {
+                draggingSplit = false
+                true
+            }
+        }
 
     private fun ensureTabStrip(group: EditorGroupId, rect: WorkbenchRect) {
         val strip = tabStrips.getOrPut(group) {
@@ -151,38 +216,104 @@ internal class WorkbenchEditorHost(
         val documentId = groupState?.activeDocumentId
         if (documentId == null) {
             editors.remove(group)?.second?.let(removeWidget)
+            findBars.remove(group)?.second?.let(removeWidget)
             return
         }
+
         val existing = editors[group]
         if (existing != null && existing.first == documentId) {
             existing.second.x = rect.x
             existing.second.y = rect.y + SizeTokens.TAB
             existing.second.setWidth(rect.width)
             existing.second.setHeight((rect.height - SizeTokens.TAB).coerceAtLeast(1))
-            existing.second.readOnly = state.tabs.firstOrNull {
-                it.documentId == documentId
-            }?.readOnly ?: true
             return
         }
+
         existing?.second?.let(removeWidget)
-        val session = viewModel.editorFor(documentId, group) ?: return
+        val editor = viewModel.editorFor(documentId, group)
+            ?: return
+
         lateinit var widget: CodeEditorWidget
         widget = CodeEditorWidget(
             x = rect.x,
             y = rect.y + SizeTokens.TAB,
             width = rect.width,
             height = (rect.height - SizeTokens.TAB).coerceAtLeast(1),
-            session = session,
+            viewModel = editor,
             font = font,
             onFocusRequested = {
                 viewModel.focusEditor(group)
                 requestFocus(widget)
             },
             onContextMenu = onEditorContext,
-            readOnly = state.tabs.firstOrNull { it.documentId == documentId }?.readOnly ?: true,
+            onChanged = {
+                viewModel.syncEditorState()
+                viewModel.refreshStatus()
+            },
+            editorActionFor = { gesture -> editorAction(gesture) },
+            onAction = { viewModel.performAction(it) },
         )
+        editor.controller.readOnly = editor.documentSession.readOnly
+                || state.tabs.firstOrNull { it.documentId == documentId }?.readOnly == true
         editors[group] = documentId to widget
         addWidget(widget)
+    }
+
+    private fun ensureFindBar(group: EditorGroupId, rect: WorkbenchRect) {
+        val groupState = viewModel.state.editorGroups.firstOrNull { it.id == group }
+        val documentId = groupState?.activeDocumentId
+        val view = documentId?.let { viewModel.editorFor(it, group) }
+        if (view == null || !view.search.visible) {
+            findBars.remove(group)?.second?.let(removeWidget)
+            return
+        }
+
+        val barWidth = minOf(390, (rect.width - 16).coerceAtLeast(180))
+        val barX = rect.x + rect.width - barWidth - 8
+        val barY = rect.y + SizeTokens.TAB + 6
+        val existing = findBars[group]
+        if (existing != null && existing.first === view) {
+            existing.second.x = barX
+            existing.second.y = barY
+            existing.second.setWidth(barWidth)
+            existing.second.syncSize()
+            return
+        }
+
+        existing?.second?.let(removeWidget)
+        findBars.remove(group)
+
+        lateinit var bar: EditorFindBar
+        bar = EditorFindBar(
+            x = barX,
+            y = barY,
+            width = barWidth,
+            viewModel = view,
+            font = font,
+            onClose = {
+                view.apply(EditorIntent.CloseFind)
+                findBars.remove(group)?.second?.let(removeWidget)
+                viewModel.syncEditorState()
+                viewModel.refreshStatus()
+                requestFocus(editor(group) ?: bar)
+            },
+            onChanged = {
+                viewModel.syncEditorState()
+                viewModel.refreshStatus()
+            },
+        )
+        findBars[group] = view to bar
+        addWidget(bar)
+        requestFocus(bar)
+    }
+
+    private fun editorAction(gesture: KeyGesture): top.likoslupus.databench.presentation.action.ActionId? {
+        val action = viewModel.actionForGesture(gesture) ?: return null
+        val state = viewModel.state.actionStates[action] ?: return null
+        return when (state.action.scope) {
+            ActionScope.EDITOR -> action
+            else -> null
+        }
     }
 
 }

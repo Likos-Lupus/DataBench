@@ -11,18 +11,21 @@ import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.client.input.PreeditEvent
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
+import top.likoslupus.databench.client.editor.EditorGeometry
+import top.likoslupus.databench.client.editor.EditorRenderer
 import top.likoslupus.databench.client.input.ImeBridge
 import top.likoslupus.databench.client.input.MinecraftKeyAdapter
+import top.likoslupus.databench.client.input.MinecraftShortcutAdapter
 import top.likoslupus.databench.client.render.FontMetricsCache
-import top.likoslupus.databench.client.theme.ColorTokens
-import top.likoslupus.databench.client.theme.DataBenchTheme
-import top.likoslupus.databench.client.theme.TextRole
-import top.likoslupus.databench.client.theme.Typography
-import top.likoslupus.databench.core.document.LineIndex
 import top.likoslupus.databench.core.document.TextBoundaries
+import top.likoslupus.databench.core.editor.EditorCommand.ClearSecondaryCarets
 import top.likoslupus.databench.core.editor.InsertKind
 import top.likoslupus.databench.core.editor.mutatesDocument
-import top.likoslupus.databench.presentation.editor.EditorSession
+import top.likoslupus.databench.presentation.action.ActionId
+import top.likoslupus.databench.presentation.editor.EditorIntent
+import top.likoslupus.databench.presentation.editor.EditorLayoutPort
+import top.likoslupus.databench.presentation.editor.EditorViewModel
+import top.likoslupus.databench.presentation.keymap.KeyGesture
 import kotlin.math.abs
 
 class CodeEditorWidget(
@@ -30,11 +33,13 @@ class CodeEditorWidget(
     y: Int,
     width: Int,
     height: Int,
-    private val session: EditorSession,
+    private val viewModel: EditorViewModel,
     private val font: Font,
     private val onFocusRequested: () -> Unit = {},
     private val onContextMenu: (Int, Int) -> Unit = { _, _ -> },
-    var readOnly: Boolean = false,
+    private val onChanged: () -> Unit = {},
+    private val editorActionFor: (KeyGesture) -> ActionId? = { null },
+    private val onAction: (ActionId) -> Unit = {},
 ) : AbstractWidget(
     x,
     y,
@@ -44,12 +49,11 @@ class CodeEditorWidget(
 ) {
 
     private val metrics = FontMetricsCache(font)
-    private val keyAdapter = MinecraftKeyAdapter(session.controller)
-    private val ime = ImeBridge(session.controller)
+    private val renderer = EditorRenderer(font, metrics)
+    private val keyAdapter = MinecraftKeyAdapter(viewModel.controller)
+    private val ime = ImeBridge(viewModel.controller)
 
-    val isImeComposing: Boolean
-        get() = ime.isActive
-
+    private var geometry: EditorGeometry? = null
     private var dragging = false
     private var dragAnchor = 0
     private var lastClickTime = 0L
@@ -57,12 +61,31 @@ class CodeEditorWidget(
     private var lastClickX = 0.0
     private var lastClickY = 0.0
     private var clickCount = 0
+    private var lastCaretKey: Long = -1L
+    private var lastStroke: top.likoslupus.databench.presentation.keymap.KeyStroke? = null
+    private var lastStrokeTime = 0L
 
-    private val lineHeight: Int get() = Typography.lineHeight(TextRole.CODE, metrics.lineHeight)
-    private val contentTop: Int get() = y + 4
-    private val contentBottom: Int get() = y + height - 4
-    private val textLeft: Int get() = x + gutterWidth() + 4
-    private val textRight: Int get() = x + width - 4
+    val isImeComposing: Boolean
+        get() = ime.isActive
+
+    init {
+        viewModel.layoutPort = object : EditorLayoutPort {
+            override fun visualX(offset: Int): Int =
+                renderer.visualX(
+                    viewModel.state(),
+                    offset,
+                    viewModel.controller.lineIndex(),
+                )
+
+            override fun offsetAtVisualX(line: Int, x: Int): Int =
+                renderer.offsetAtVisualX(
+                    viewModel.state(),
+                    line,
+                    x,
+                    viewModel.controller.lineIndex(),
+                )
+        }
+    }
 
     override fun extractWidgetRenderState(
         extractor: GuiGraphicsExtractor,
@@ -70,95 +93,128 @@ class CodeEditorWidget(
         mouseY: Int,
         partialTick: Float,
     ) {
-        val snapshot = session.controller.snapshot()
-        val text = snapshot.text
-        val index = session.controller.lineIndex()
-        session.controller.pageSize = visibleLineCount()
-        val selection = session.controller.selection.normalizedRange()
-        val caret = session.controller.selection.caret
-        val visibleLines = visibleLineCount()
-        val maxScrollLine = (index.lineCount - visibleLines).coerceAtLeast(0)
-        session.scrollLine = session.scrollLine.coerceIn(0, maxScrollLine)
-
-        extractor.fill(x, y, x + width, y + height, BACKGROUND)
-        extractor.fill(x, y, x + width, contentTop, TOP_BAR)
-
-        val prefixCache = HashMap<Int, IntArray>()
-        fun prefix(line: Int): IntArray = prefixCache.getOrPut(line) {
-            metrics.prefixWidths(index.lineText(text, line))
+        var state = viewModel.state()
+        viewModel.controller.pageSize = visibleRowCount()
+        val cachedIndex = viewModel.controller.lineIndex()
+        if (state.scrollLine > renderer.maximumScrollLine(cachedIndex)) {
+            viewModel.scrollLine = renderer.maximumScrollLine(cachedIndex)
+            state = viewModel.state()
+        }
+        val caretKey = state.documentVersion * 31 +
+                state.selections.primary.caret * 17 +
+                state.selections.selections.size
+        if (isFocused && caretKey != lastCaretKey) {
+            lastCaretKey = caretKey
+            ensureCaretVisible(state)
+            state = viewModel.state()
         }
 
-        val currentLine = index.lineOf(caret)
-        drawGutter(
+        geometry = renderer.render(
             extractor,
-            index,
-            visibleLines,
-            currentLine
+            x,
+            y,
+            width,
+            height,
+            state,
+            viewModel,
+            focused = isFocused,
+            caretVisible = (System.currentTimeMillis() / CARET_BLINK_MILLIS) % 2L == 0L ||
+                    ime.isActive,
+            mouseX = mouseX,
+            mouseY = mouseY,
         )
-        drawContent(
-            extractor,
-            text,
-            index,
-            selection.start,
-            selection.end,
-            caret,
-            currentLine,
-            visibleLines,
-            ::prefix
-        )
-        extractor.enableScissor(
-            textLeft,
-            contentTop,
-            textRight,
-            contentBottom
-        )
-        drawCaretAndPreedit(
-            extractor,
-            text,
-            index,
-            caret,
-            currentLine,
-            ::prefix,
-            mouseX,
-            mouseY,
-            partialTick
-        )
-        extractor.disableScissor()
+
+        val overlay = ime.overlay
+        if (overlay != null && isFocused) {
+            val primary = state.selections.primary.caret
+            val index = viewModel.controller.lineIndex()
+            val line = index.lineOf(primary)
+            val column = primary - index.lineStart(line)
+            val row = geometry?.rowFor(line)
+            if (row != null) {
+                val caretX = (geometry!!.textLeft + row.layout.xOf(column) - state.scrollX)
+                        .coerceIn(geometry!!.textLeft, geometry!!.textRight - 1)
+                overlay.updateInputPosition(caretX, row.top)
+                overlay.extractRenderState(extractor, mouseX, mouseY, partialTick)
+            }
+        }
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
-        val command = keyAdapter.commandFor(event) ?: return false
-        if (readOnly && command.mutatesDocument) return false
-        val handled = session.controller.dispatch(command)
-        if (handled) {
-            ensureCaretVisible()
-            metrics.clearTextWidths()
+        viewModel.controller.readOnly = viewModel.documentSession.readOnly
+        if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+            if (ime.isActive) {
+                ime.clear()
+                return true
+            }
+
+            if (viewModel.controller.selections.selections.size > 1) {
+                viewModel.execute(ClearSecondaryCarets)
+                afterInput()
+                return true
+            }
+
+            return false
         }
-        return handled
+
+        val command = keyAdapter.commandFor(event)
+        if (command != null) {
+            if (viewModel.controller.readOnly && command.mutatesDocument)
+                return false
+
+            val handled = viewModel.execute(command)
+            if (handled)
+                afterInput()
+            return handled
+        }
+
+        val stroke = MinecraftShortcutAdapter.strokeFor(event.key(), event.modifiers())
+        if (stroke != null) {
+            val now = System.currentTimeMillis()
+            val double = lastStroke == stroke && now - lastStrokeTime in 50..350
+            lastStroke = stroke
+            lastStrokeTime = now
+            val gesture: KeyGesture = if (double) KeyGesture.DoubleChord(stroke) else KeyGesture.Chord(
+                stroke
+            )
+            val action = editorActionFor(gesture)
+            if (action != null) {
+                onAction(action)
+                return true
+            }
+        }
+
+        return false
     }
 
     override fun charTyped(event: CharacterEvent): Boolean {
-        if (readOnly) return false
+        viewModel.controller.readOnly = viewModel.documentSession.readOnly
+        if (viewModel.documentSession.readOnly)
+            return false
+
         val text = TextBoundaries.fromCodePoint(event.codepoint())
             ?: return false
 
-        session.controller.insertText(
+        viewModel.insertText(
             text,
             if (ime.isActive) InsertKind.IME else InsertKind.TYPING,
         )
-        ensureCaretVisible()
-        metrics.clearTextWidths()
+        afterInput()
         return true
     }
 
-    override fun preeditUpdated(event: PreeditEvent?): Boolean {
-        if (readOnly) {
-            ime.clear()
-            return false
+    override fun preeditUpdated(event: PreeditEvent?): Boolean =
+        when {
+            viewModel.documentSession.readOnly -> {
+                ime.clear()
+                false
+            }
+
+            else -> {
+                ime.update(event, font, renderer.lineHeight)
+                true
+            }
         }
-        ime.update(event, font, lineHeight)
-        return true
-    }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
@@ -168,31 +224,44 @@ class CodeEditorWidget(
             return true
         }
 
-        if (event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT)
+        if (event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             return false
+        }
 
         setFocused(true)
         onFocusRequested()
-        val index = session.controller.lineIndex()
-        val offset = offsetAt(
-            event.x(),
-            event.y(),
-            index
-        )
+        val currentGeometry = geometry
+        val clickX = event.x().toInt()
+        val clickY = event.y().toInt()
+
+        val marker = currentGeometry?.foldMarkers?.firstOrNull { it.contains(clickX, clickY) }
+        if (marker != null) {
+            viewModel.apply(EditorIntent.ToggleFold(marker.regionId))
+            onChanged()
+            return true
+        }
+
+        val index = viewModel.controller.lineIndex()
+        val offset = currentGeometry?.offsetAt(event.x().toInt(), event.y().toInt())
+            ?: return false
         val now = System.currentTimeMillis()
         val line = index.lineOf(offset)
         val shift = event.modifiers() and GLFW.GLFW_MOD_SHIFT != 0
-        val sameSpot = now - lastClickTime < MULTI_CLICK_MILLIS
-                && line == lastClickLine
-                && abs(event.x() - lastClickX) < 4.0
-                && abs(event.y() - lastClickY) < 4.0
+        val sameSpot = now - lastClickTime < MULTI_CLICK_MILLIS &&
+                line == lastClickLine &&
+                abs(event.x() - lastClickX) < 4.0 &&
+                abs(event.y() - lastClickY) < 4.0
         clickCount = if (sameSpot) clickCount + 1 else 1
 
         when {
-            clickCount >= 3 -> session.controller.selectLineAt(offset)
-            clickCount == 2 -> session.controller.selectWordAt(offset)
-            shift -> session.controller.setSelection(session.controller.selection.anchor, offset)
-            else -> session.controller.setCaret(offset)
+            clickCount >= 3 -> viewModel.apply(EditorIntent.SelectLineAt(offset))
+            clickCount == 2 -> viewModel.apply(EditorIntent.SelectWordAt(offset))
+            shift -> viewModel.controller.setSelection(
+                viewModel.controller.selection.anchor,
+                offset,
+            )
+
+            else -> viewModel.apply(EditorIntent.SetCaret(offset))
         }
 
         lastClickTime = now
@@ -200,35 +269,31 @@ class CodeEditorWidget(
         lastClickX = event.x()
         lastClickY = event.y()
         dragging = true
-        dragAnchor = session.controller.selection.anchor
-        ensureCaretVisible()
+        dragAnchor = viewModel.controller.selection.anchor
+        ensureCaretVisible(viewModel.state())
+        onChanged()
         return true
     }
 
     override fun mouseDragged(
         event: MouseButtonEvent,
         dragX: Double,
-        dragY: Double
+        dragY: Double,
     ): Boolean {
-        if (!dragging)
-            return false
-
-        val index = session.controller.lineIndex()
-        session.controller.setSelection(
+        if (!dragging) return false
+        val currentGeometry = geometry ?: return false
+        viewModel.controller.setSelection(
             dragAnchor,
-            offsetAt(
-                event.x(),
-                event.y(),
-                index
-            )
+            currentGeometry.offsetAt(event.x().toInt(), event.y().toInt()),
         )
-        ensureCaretVisible()
+        ensureCaretVisible(viewModel.state())
         return true
     }
 
     override fun mouseReleased(event: MouseButtonEvent): Boolean =
         if (dragging) {
             dragging = false
+            onChanged()
             true
         } else {
             false
@@ -240,12 +305,15 @@ class CodeEditorWidget(
         scrollX: Double,
         scrollY: Double,
     ): Boolean {
-        val index = session.controller.lineIndex()
-        val visibleLines = visibleLineCount()
-        val maxScrollLine = (index.lineCount - visibleLines).coerceAtLeast(0)
-        session.scrollLine = (session.scrollLine - scrollY.toInt() * SCROLL_LINES)
-                .coerceIn(0, maxScrollLine)
-        session.scrollX = (session.scrollX - scrollX.toInt() * SCROLL_PIXELS).coerceAtLeast(0)
+        val state = viewModel.state()
+        val maximum = renderer.maximumScrollLine(viewModel.controller.lineIndex())
+        viewModel.apply(
+            EditorIntent.SetScroll(
+                line = (state.scrollLine - scrollY.toInt() * SCROLL_LINES)
+                        .coerceIn(0, maximum),
+                x = (state.scrollX - scrollX.toInt() * SCROLL_PIXELS).coerceAtLeast(0),
+            )
+        )
         return true
     }
 
@@ -258,250 +326,98 @@ class CodeEditorWidget(
 
     override fun updateWidgetNarration(output: NarrationElementOutput) {
         output.add(NarratedElementType.TITLE, message)
-        val index = session.controller.lineIndex()
-        val selection = session.controller.selection
-        val line = index.lineOf(selection.caret) + 1
-        val column = index.columnOf(selection.caret) + 1
+        val state = viewModel.state()
         output.add(
             NarratedElementType.HINT,
-            Component.literal("Line $line, column $column"),
+            Component.literal(
+                "Line ${state.primaryLine + 1}, column ${state.primaryColumn + 1}, " +
+                        "${state.selectionCount} caret(s)"
+            ),
         )
     }
 
-    private fun drawGutter(
-        extractor: GuiGraphicsExtractor,
-        index: LineIndex,
-        visibleLines: Int,
-        currentLine: Int,
-    ) {
-        val gutter = gutterWidth()
-        extractor.fill(
-            x,
-            contentTop,
-            x + gutter,
-            contentBottom,
-            GUTTER_BACKGROUND
-        )
-        extractor.fill(
-            x + gutter - 1,
-            contentTop,
-            x + gutter,
-            contentBottom,
-            BORDER
-        )
-
-        val lastVisible = (session.scrollLine + visibleLines).coerceAtMost(index.lineCount)
-        extractor.enableScissor(
-            x,
-            contentTop,
-            x + gutter - 1,
-            contentBottom
-        )
-        for (line in session.scrollLine until lastVisible) {
-            val top = lineTop(line)
-            val number = (line + 1).toString()
-            val numberWidth = metrics.width(number)
-            val color = if (line == currentLine) CURRENT_LINE_NUMBER else LINE_NUMBER
-            extractor.text(
-                font,
-                number,
-                x + gutter - 4 - numberWidth,
-                top + 1,
-                color
-            )
-        }
-        extractor.disableScissor()
+    fun ensurePrimaryCaretVisible() {
+        ensureCaretVisible(viewModel.state())
     }
 
-    private fun drawContent(
-        extractor: GuiGraphicsExtractor,
-        text: String,
-        index: LineIndex,
-        selectionStart: Int,
-        selectionEnd: Int,
-        caret: Int,
-        currentLine: Int,
-        visibleLines: Int,
-        prefix: (Int) -> IntArray,
-    ) {
-        val lastVisible = (session.scrollLine + visibleLines).coerceAtMost(index.lineCount)
-        extractor.enableScissor(
-            textLeft,
-            contentTop,
-            textRight,
-            contentBottom
-        )
-
-        for (line in session.scrollLine until lastVisible) {
-            val top = lineTop(line)
-            val lineStart = index.lineStart(line)
-            val lineEnd = index.lineEndIncludingEol(line)
-            val contentEnd = index.lineContentEnd(line)
-            val lineText = index.lineText(text, line)
-            val widths = prefix(line)
-
-            if (line == currentLine) {
-                extractor.fill(
-                    textLeft,
-                    top,
-                    textRight,
-                    top + lineHeight,
-                    CURRENT_LINE
-                )
-            }
-
-            if (selectionStart < lineEnd && selectionEnd > lineStart) {
-                val selectedStart = maxOf(selectionStart, lineStart) - lineStart
-                val selectedEnd = minOf(selectionEnd, lineEnd) - lineStart
-                val startX = textLeft +
-                        widths[selectedStart.coerceIn(0, lineText.length)] -
-                        session.scrollX
-                val endX = textLeft +
-                        widths[selectedEnd.coerceIn(0, lineText.length)] -
-                        session.scrollX
-                val clippedStart = maxOf(
-                    textLeft,
-                    minOf(textRight, startX)
-                )
-                val clippedEnd = maxOf(
-                    textLeft,
-                    minOf(
-                        textRight,
-                        maxOf(endX, startX + 1)
-                    )
-                )
-                if (clippedStart < clippedEnd) {
-                    extractor.fill(
-                        clippedStart,
-                        top,
-                        clippedEnd,
-                        top + lineHeight,
-                        SELECTION
-                    )
-                }
-            }
-
-            extractor.text(
-                font,
-                lineText,
-                textLeft - session.scrollX,
-                top + 1,
-                TEXT_COLOR,
-            )
-        }
-        extractor.disableScissor()
+    fun cancelIme() {
+        ime.clear()
     }
 
-    private fun drawCaretAndPreedit(
-        extractor: GuiGraphicsExtractor,
-        text: String,
-        index: LineIndex,
-        caret: Int,
-        currentLine: Int,
-        prefix: (Int) -> IntArray,
-        mouseX: Int,
-        mouseY: Int,
-        partialTick: Float,
-    ) {
-        if (!isFocused) return
+    fun toggleFoldAtCaret(): Boolean =
+        viewModel.toggleFoldAtCaret()
 
-        val lineText = index.lineText(text, currentLine)
-        val column = index.columnOf(caret)
-        val widths = prefix(currentLine)
-        val caretX = (textLeft + widths[column.coerceIn(0, lineText.length)] - session.scrollX)
-                .coerceIn(textLeft, textRight)
-        val top = lineTop(currentLine)
-
-        if ((System.currentTimeMillis() / CARET_BLINK_MILLIS) % 2L == 0L) {
-            extractor.fill(
-                caretX,
-                top,
-                caretX + 1,
-                top + lineHeight,
-                CARET
-            )
-        }
-
-        val overlay = ime.overlay ?: return
-        overlay.updateInputPosition(
-            caretX,
-            top
-        )
-        overlay.extractRenderState(
-            extractor,
-            mouseX,
-            mouseY,
-            partialTick
-        )
+    private fun afterInput() {
+        ensureCaretVisible(viewModel.state())
+        onChanged()
     }
 
-    private fun ensureCaretVisible() {
-        val text = session.controller.snapshot().text
-        val index = session.controller.lineIndex()
-        val caret = session.controller.selection.caret
+    private fun ensureCaretVisible(state: top.likoslupus.databench.presentation.editor.EditorViewState) {
+        val index = viewModel.controller.lineIndex()
+        val caret = state.selections.primary.caret
         val line = index.lineOf(caret)
-        val visibleLines = visibleLineCount()
-        val maxScrollLine = (index.lineCount - visibleLines).coerceAtLeast(0)
-        session.scrollLine = when {
-            line < session.scrollLine -> line
-            line >= session.scrollLine + visibleLines -> line - visibleLines + 1
-            else -> session.scrollLine
-        }.coerceIn(0, maxScrollLine)
+        val maximumRows = visibleRowCount()
+        val currentScroll = viewModel.scrollLine
+        if (line < currentScroll) {
+            viewModel.scrollLine = line
+        } else {
+            val visibleLines = visibleLinesFrom(currentScroll, maximumRows, state)
+            val first = visibleLines.firstOrNull() ?: line
+            val last = visibleLines.lastOrNull() ?: line
+            if (line > last) {
+                viewModel.scrollLine = if (line >= index.lineCount - maximumRows) {
+                    (index.lineCount - maximumRows).coerceAtLeast(0)
+                } else {
+                    line
+                }
+            } else if (line < first) {
+                viewModel.scrollLine = line
+            }
+        }
 
-        val lineText = index.lineText(text, line)
-        val widths = metrics.prefixWidths(lineText)
-        val column = index.columnOf(caret).coerceIn(0, lineText.length)
-        val caretX = widths[column]
-        val viewWidth = (textRight - textLeft).coerceAtLeast(1)
-        session.scrollX = when {
-            caretX < session.scrollX -> caretX
-            caretX > session.scrollX + viewWidth -> caretX - viewWidth
-            else -> session.scrollX
+        val layout = renderer.layoutFor(state, line, index)
+        val column = (caret - index.lineStart(line)).coerceIn(0, layout.logical.length)
+        val caretX = layout.xOf(column)
+        val viewWidth = (width - 24).coerceAtLeast(1)
+        viewModel.scrollX = when {
+            caretX < state.scrollX -> caretX
+            caretX > state.scrollX + viewWidth -> caretX - viewWidth
+            else -> state.scrollX
         }.coerceAtLeast(0)
     }
 
-    private fun offsetAt(
-        mouseX: Double,
-        mouseY: Double,
-        index: LineIndex
-    ): Int {
-        val line = (session.scrollLine + ((mouseY - contentTop) / lineHeight).toInt())
-                .coerceIn(0, index.lineCount - 1)
-        val text = session.controller.snapshot().text
-        val lineText = index.lineText(text, line)
-        val x = (mouseX - textLeft + session.scrollX).toInt().coerceAtLeast(0)
-        val column = metrics.offsetAt(lineText, x)
-        return index.offsetOf(line, column)
+    private fun visibleLinesFrom(
+        from: Int,
+        maximumRows: Int,
+        state: top.likoslupus.databench.presentation.editor.EditorViewState,
+    ): List<Int> {
+        val index = viewModel.controller.lineIndex()
+        val hidden = state.folding.regions
+                .filter { it.id in state.folding.collapsed }
+                .sortedBy { it.startLine }
+        val lines = ArrayList<Int>(maximumRows)
+        var line = from.coerceIn(0, (index.lineCount - 1).coerceAtLeast(0))
+        while (line < index.lineCount && lines.size < maximumRows) {
+            val region = hidden.firstOrNull { line > it.startLine && line <= it.endLine }
+            if (region != null) {
+                line = region.endLine + 1
+                continue
+            }
+            lines += line
+            line++
+        }
+        return lines
     }
 
-    private fun visibleLineCount(): Int =
-        ((contentBottom - contentTop) / lineHeight).coerceAtLeast(1)
+    private fun visibleRowCount(): Int =
+        ((height - 8).coerceAtLeast(1) / renderer.lineHeight).coerceAtLeast(1)
 
-    private fun lineTop(line: Int): Int =
-        contentTop + (line - session.scrollLine) * lineHeight
-
-    private fun gutterWidth(): Int {
-        val lineCount = session.controller.lineIndex().lineCount
-        val digits = maxOf(3, lineCount.toString().length)
-        return metrics.width("0") * digits + 10
-    }
-
-    companion object {
+    private companion object {
 
         private const val SCROLL_LINES = 3
         private const val SCROLL_PIXELS = 12
         private const val MULTI_CLICK_MILLIS = 400L
         private const val CARET_BLINK_MILLIS = 500L
-        private const val BACKGROUND = DataBenchTheme.EDITOR_BACKGROUND
-        private const val TOP_BAR = DataBenchTheme.PANEL
-        private const val GUTTER_BACKGROUND = DataBenchTheme.GUTTER
-        private const val CURRENT_LINE = ColorTokens.CURRENT_LINE_OVERLAY
-        private const val SELECTION = DataBenchTheme.TEXT_SELECTION
-        private const val BORDER = DataBenchTheme.BORDER
-        private const val TEXT_COLOR = DataBenchTheme.TEXT
-        private const val LINE_NUMBER = DataBenchTheme.TEXT_MUTED
-        private const val CURRENT_LINE_NUMBER = DataBenchTheme.TEXT
-        private const val CARET = DataBenchTheme.CARET
 
     }
 

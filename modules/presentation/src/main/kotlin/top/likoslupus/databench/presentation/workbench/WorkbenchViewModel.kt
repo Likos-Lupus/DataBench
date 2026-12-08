@@ -8,14 +8,16 @@ import top.likoslupus.databench.core.workspace.model.*
 import top.likoslupus.databench.presentation.action.ActionDispatcher
 import top.likoslupus.databench.presentation.action.ActionId
 import top.likoslupus.databench.presentation.action.ActionIds
+import top.likoslupus.databench.presentation.editor.EditorDocumentSession
 import top.likoslupus.databench.presentation.editor.EditorGroupId
-import top.likoslupus.databench.presentation.editor.EditorSession
+import top.likoslupus.databench.presentation.editor.EditorViewModel
 import top.likoslupus.databench.presentation.keymap.KeyGesture
 import top.likoslupus.databench.presentation.keymap.KeymapConfig
 import top.likoslupus.databench.presentation.keymap.KeymapDefaults
 import top.likoslupus.databench.presentation.search.SearchEverywhereModel
 import top.likoslupus.databench.presentation.search.SearchMode
 import top.likoslupus.databench.presentation.search.SearchResult
+import top.likoslupus.databench.presentation.settings.EditorSettings
 import top.likoslupus.databench.presentation.settings.WorkbenchSettings
 import top.likoslupus.databench.presentation.settings.WorkbenchSettingsStore
 import top.likoslupus.databench.presentation.state.*
@@ -34,14 +36,19 @@ class WorkbenchViewModel(
     val workspaceName: String = "Workspace",
 ) : ActionDispatcher {
 
-    internal data class OpenDocumentState(
-        val documentId: DocumentId,
+    internal class OpenDocumentState(
         var path: WorkspacePath,
         var stamp: FileStamp,
         var readOnly: Boolean,
         var pinned: Boolean = false,
-        val sessions: MutableMap<EditorGroupId, EditorSession> = LinkedHashMap(),
+        val session: EditorDocumentSession,
     ) {
+
+        val documentId: DocumentId
+            get() = session.documentId
+
+        val sessions: MutableMap<EditorGroupId, EditorViewModel>
+            get() = session.views
 
         val name: String
             get() = path.fileName ?: path.packId.value
@@ -67,6 +74,8 @@ class WorkbenchViewModel(
     internal val recentPaths = ArrayList<WorkspacePath>()
     internal var settings: WorkbenchSettings = initialSettings.normalized()
     internal var layout: ToolWindowLayoutState = settings.layout
+    internal var editorSettings: EditorSettings = settings.editor
+    internal var uiScale: Float = settings.uiScale
     internal var keymap: KeymapConfig = settings.keymap
     internal var editorSplitEnabled: Boolean = settings.editorSplitEnabled
     internal var editorSplitFraction: Double = settings.editorSplitFraction
@@ -90,7 +99,7 @@ class WorkbenchViewModel(
     var state: WorkbenchUiState = buildState()
         private set
 
-    val activeEditor: EditorSession?
+    val activeEditor: EditorViewModel?
         get() = activeDocument()?.sessions?.get(activeGroup)
 
     init {
@@ -105,10 +114,10 @@ class WorkbenchViewModel(
     fun entry(path: WorkspacePath): FileEntry? =
         tree.entry(path)
 
-    fun editorFor(documentId: DocumentId, group: EditorGroupId): EditorSession? =
+    fun editorFor(documentId: DocumentId, group: EditorGroupId): EditorViewModel? =
         documents[documentId]?.sessions?.get(group)
 
-    fun activeEditorFor(group: EditorGroupId): EditorSession? =
+    fun activeEditorFor(group: EditorGroupId): EditorViewModel? =
         groups.getValue(group).activeId?.let(documents::get)?.sessions?.get(group)
 
     fun writablePackId(): PackId? =
@@ -285,6 +294,27 @@ class WorkbenchViewModel(
             is WorkbenchIntent.ActivateGroup ->
                 activateGroup(intent.group)
 
+            is WorkbenchIntent.ApplyEditorIntent -> {
+                activeEditor?.apply(intent.intent)
+                publish()
+            }
+
+            is WorkbenchIntent.UpdateEditorSettings -> {
+                editorSettings = intent.settings.normalized()
+                applyEditorSettings()
+                persistSettings()
+                publish()
+            }
+
+            is WorkbenchIntent.SetUiScale -> {
+                uiScale = intent.scale.coerceIn(
+                    WorkbenchSettings.MIN_UI_SCALE,
+                    WorkbenchSettings.MAX_UI_SCALE,
+                )
+                persistSettings()
+                publish()
+            }
+
             is WorkbenchIntent.OpenProblem ->
                 openProblem(intent.problemId)
 
@@ -299,9 +329,7 @@ class WorkbenchViewModel(
     fun syncEditorState() {
         var changed = false
         documents.values.forEach { document ->
-            val dirty = document.sessions[activeGroup]?.isDirty
-                ?: document.sessions.values.firstOrNull()?.isDirty
-                ?: false
+            val dirty = document.session.isDirty
             if (lastDirty[document.documentId] != dirty) {
                 lastDirty[document.documentId] = dirty
                 changed = true
@@ -316,6 +344,8 @@ class WorkbenchViewModel(
         workspaceState = WorkspaceUiState.Invalidated
         documents.values.forEach { document ->
             document.readOnly = true
+            document.session.readOnly = true
+            document.sessions.values.forEach { it.controller.readOnly = true }
         }
         busy = false
         publish()
@@ -350,6 +380,9 @@ class WorkbenchViewModel(
             is WorkbenchIntent.CloseDocument,
             is WorkbenchIntent.ConfirmCloseDocument,
             is WorkbenchIntent.ActivateGroup,
+            is WorkbenchIntent.ApplyEditorIntent,
+            is WorkbenchIntent.UpdateEditorSettings,
+            is WorkbenchIntent.SetUiScale,
             is WorkbenchIntent.ShowToolWindow,
             is WorkbenchIntent.HideToolWindow,
             is WorkbenchIntent.HideToolWindowZone,
@@ -537,6 +570,57 @@ class WorkbenchViewModel(
             ActionIds.EDITOR_SELECT_ALL ->
                 dispatchEditor(EditorCommand.SelectAll)
 
+            ActionIds.EDITOR_FIND ->
+                activeEditor?.openFind(replace = false).also { publish() }
+
+            ActionIds.EDITOR_REPLACE ->
+                activeEditor?.openFind(replace = true).also { publish() }
+
+            ActionIds.EDITOR_FIND_NEXT ->
+                activeEditor?.findNext().also { publish() }
+
+            ActionIds.EDITOR_FIND_PREVIOUS ->
+                activeEditor?.findPrevious().also { publish() }
+
+            ActionIds.EDITOR_DELETE_LINE ->
+                dispatchEditor(EditorCommand.DeleteLine)
+
+            ActionIds.EDITOR_DUPLICATE ->
+                dispatchEditor(EditorCommand.DuplicateLineOrSelection)
+
+            ActionIds.EDITOR_JOIN_LINES ->
+                dispatchEditor(EditorCommand.JoinLines)
+
+            ActionIds.EDITOR_INDENT ->
+                dispatchEditor(EditorCommand.IndentSelection)
+
+            ActionIds.EDITOR_UNINDENT ->
+                dispatchEditor(EditorCommand.UnindentSelection)
+
+            ActionIds.EDITOR_ADD_CARET_ABOVE ->
+                dispatchEditor(EditorCommand.AddCaretAbove)
+
+            ActionIds.EDITOR_ADD_CARET_BELOW ->
+                dispatchEditor(EditorCommand.AddCaretBelow)
+
+            ActionIds.EDITOR_SELECT_NEXT_OCCURRENCE ->
+                dispatchEditor(EditorCommand.SelectNextOccurrence)
+
+            ActionIds.EDITOR_CLEAR_CARETS ->
+                dispatchEditor(EditorCommand.ClearSecondaryCarets)
+
+            ActionIds.EDITOR_FOLD ->
+                activeEditor?.foldAtCaret().also { publish() }
+
+            ActionIds.EDITOR_UNFOLD ->
+                activeEditor?.unfoldAtCaret().also { publish() }
+
+            ActionIds.EDITOR_COLLAPSE_ALL ->
+                activeEditor?.collapseAll().also { publish() }
+
+            ActionIds.EDITOR_EXPAND_ALL ->
+                activeEditor?.expandAll().also { publish() }
+
             ActionIds.NAVIGATION_SEARCH_EVERYWHERE ->
                 emit(WorkbenchEffect.OpenSearch(SearchMode.ALL))
 
@@ -609,9 +693,15 @@ class WorkbenchViewModel(
 
     private fun dispatchEditor(command: EditorCommand) {
         val editor = activeEditor ?: return
-        editor.controller.dispatch(command)
+        editor.execute(command)
         syncEditorState()
         publish()
+    }
+
+    internal fun applyEditorSettings() {
+        documents.values.forEach { document ->
+            document.sessions.values.forEach { it.setSettings(editorSettings) }
+        }
     }
 
     private fun copyPath(resourceId: Boolean) {
@@ -642,9 +732,11 @@ class WorkbenchViewModel(
         settings = settings.copy(
             layout = layout,
             keymap = keymap,
+            editor = editorSettings,
             editorSplitEnabled = editorSplitEnabled,
             editorSplitFraction = editorSplitFraction,
             recentFiles = recentPaths.map { it.toString() },
+            uiScale = uiScale,
         ).normalized()
         settingsStore?.save(settings)
     }

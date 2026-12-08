@@ -1,6 +1,6 @@
 # ADR-0012: Application and Presentation Layers
 
-- Status: Accepted / P4
+- Status: Accepted / P4; amended in P6 (editor ViewModel)
 - Date: 2026-12-08
 - Related roadmap: P3, P4, P5, P6
 - Related ADRs: 0002, 0004, 0006, 0007, 0009
@@ -58,6 +58,18 @@ force P5 widgets to keep depending on mutable session state.
 
 Rejected for P4. The Loader Kotlin runtimes have not been verified against a shared coroutine
 version, and the existing `CompletionStage` model is sufficient for the workspace operations.
+
+## P6 Amendment — editor ViewModel
+
+P6 adds `EditorDocumentSession` and `EditorViewModel` to `modules/presentation/editor`.
+`EditorDocumentSession` owns the document, saved baseline, read-only capability, shared undo manager
+and registered views. `EditorViewModel` owns per-view controller selection state, scroll, search,
+folding, settings and immutable `EditorViewState`; it never performs rendering or file I/O.
+
+`CodeEditorWidget` becomes a Minecraft input/focus adapter. It consumes immutable state and
+delegates drawing, font-aware line layout and hit testing to `common` editor classes. Workspace
+save/dirty rules remain in `WorkbenchViewModel` and the application use cases. ADR-0014 records the
+full ownership and rendering decision.
 
 ## Verification
 

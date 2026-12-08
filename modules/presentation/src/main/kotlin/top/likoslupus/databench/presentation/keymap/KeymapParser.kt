@@ -6,9 +6,21 @@ object KeymapParser {
         val trimmed = raw.trim()
         val words = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (words.size == 2 && words[0].equals(words[1], ignoreCase = true)) {
-            val key = KeyToken.fromLabel(words[0])
+            KeyToken.fromLabel(words[0])?.let { key ->
+                return KeyGesture.DoubleTap(key)
+            }
+        }
+
+        if (words.size == 2) {
+            val first = parse(words[0]) as? KeyGesture.Chord
                 ?: return null
-            return KeyGesture.DoubleTap(key)
+            val second = parse(words[1]) as? KeyGesture.Chord
+                ?: return null
+            return if (first.stroke == second.stroke) {
+                KeyGesture.DoubleChord(first.stroke)
+            } else {
+                null
+            }
         }
 
         val parts = trimmed
@@ -21,6 +33,7 @@ object KeymapParser {
                 ?: return null
             return KeyGesture.DoubleTap(key)
         }
+
         if (parts.isEmpty())
             return null
 

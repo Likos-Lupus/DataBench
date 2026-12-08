@@ -99,8 +99,8 @@ internal fun WorkbenchChrome.drawToolbar(
             extractor.setTooltipForNextFrame(
                 font,
                 Component.literal(if (shortcut != null) "$label  $shortcut" else label),
-                mouseX,
-                mouseY,
+                (mouseX * uiScale()).toInt(),
+                (mouseY * uiScale()).toInt(),
             )
         }
         toolbarHits += hit

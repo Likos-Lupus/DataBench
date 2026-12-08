@@ -1,6 +1,6 @@
 # ADR-0005: Document Model and Text Offsets
 
-- Status: Proposed
+- Status: Accepted / P2; amended in P6
 - Date: 2026-12-07
 - Related roadmap: P2, P4
 - Related ADRs: 0004, 0006, 0008, 0009
@@ -74,6 +74,24 @@ have become bottlenecks. Do not keep two production implementations at the same 
 - Emoji input is inserted by code point, but offsets remain UTF-16.
 - Surrogate pairs, CRLF, and line/column conversion require dedicated tests.
 - Multiple cursors and grapheme-cluster-level caret movement are outside the MVP.
+
+## P6 Amendment — multi-caret and atomic batch edits
+
+P6 keeps the UTF-16 half-open contract and the Gap Buffer, and adds:
+
+- `EditorSelectionSet` as the authoritative multi-caret state for one editor view. It always has at
+  least one caret, unique caret ids, exactly one primary caret and normalized bounds.
+- One atomic document batch operation. Ranges are expressed in one pre-edit coordinate space,
+  validated, sorted by descending start offset, applied once and published as one document version.
+- One undo entry per user-perceived operation: typing, IME commit, paste, multi-caret typing, delete
+  line, duplicate, join, indent/unindent, Replace Current and Replace All.
+- Undo entries store selection sets and the originating editor view. Undo/redo replays inverse edits
+  in reverse application order while still publishing one document version.
+- Caret positions after a batch are explicit results, not inferred by applying edits one caret at a
+  time. Offset mapping is available for selections that were not directly edited.
+
+Independent per-view undo histories over one document are explicitly rejected. ADR-0014 owns the
+document/view split and shared-history semantics.
 
 ## Verification
 

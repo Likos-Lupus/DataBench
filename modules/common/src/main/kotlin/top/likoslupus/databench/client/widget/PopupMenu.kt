@@ -36,6 +36,7 @@ class PopupMenu(
     private val items: List<PopupMenuItem>,
     private val font: Font,
     maxHeight: Int = Int.MAX_VALUE,
+    private val uiScale: () -> Float = { 1f },
     private val onAction: (ActionId) -> Unit,
     private val onDismiss: () -> Unit,
     private val onSubmenu: ((List<PopupMenuItem>, Int, Int) -> Unit)? = null,
@@ -114,7 +115,12 @@ class PopupMenu(
             }
             if (hovered && !item.enabled) {
                 item.reason?.let { reason ->
-                    extractor.setTooltipForNextFrame(font, reason.toComponent(), mouseX, mouseY)
+                    extractor.setTooltipForNextFrame(
+                        font,
+                        reason.toComponent(),
+                        (mouseX * uiScale()).toInt(),
+                        (mouseY * uiScale()).toInt(),
+                    )
                 }
             }
         }
@@ -189,14 +195,14 @@ class PopupMenu(
 
             GLFW.GLFW_KEY_RIGHT -> {
                 items.getOrNull(selectedIndex)?.takeIf { it.enabled && it.submenu != null }
-                    ?.let { item ->
-                        val row = layout().getOrNull(selectedIndex)
-                        onSubmenu?.invoke(
-                            item.submenu!!,
-                            x + width,
-                            y + SpacingTokens.XS + scroll + (row?.top ?: 0),
-                        )
-                    }
+                        ?.let { item ->
+                            val row = layout().getOrNull(selectedIndex)
+                            onSubmenu?.invoke(
+                                item.submenu!!,
+                                x + width,
+                                y + SpacingTokens.XS + scroll + (row?.top ?: 0),
+                            )
+                        }
                 true
             }
 
@@ -205,7 +211,7 @@ class PopupMenu(
                     if (item.submenu != null) {
                         val row = layout().getOrNull(selectedIndex)
                         onSubmenu?.invoke(
-                            item.submenu!!,
+                            item.submenu,
                             x + width,
                             y + SpacingTokens.XS + scroll + (row?.top ?: 0),
                         )

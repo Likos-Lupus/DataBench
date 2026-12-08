@@ -12,6 +12,7 @@ import top.likoslupus.databench.presentation.action.ActionUiState
 import top.likoslupus.databench.presentation.editor.EditorGroupId
 import top.likoslupus.databench.presentation.search.SearchMode
 import top.likoslupus.databench.presentation.search.SearchResult
+import top.likoslupus.databench.presentation.settings.EditorSettings
 import top.likoslupus.databench.presentation.workbench.ToolWindowId
 import top.likoslupus.databench.presentation.workbench.ToolWindowLayoutState
 import top.likoslupus.databench.presentation.workbench.ToolWindowZone
@@ -152,6 +153,7 @@ data class StatusBarUiState(
     val line: Int = 1,
     val column: Int = 1,
     val selectionLength: Int = 0,
+    val selectionCount: Int = 0,
     val language: String? = null,
     val encoding: String = "UTF-8",
     val lineEndings: String = "LF",
@@ -199,6 +201,8 @@ data class WorkbenchUiState(
     val toolWindows: List<ToolWindowUiState> = emptyList(),
     val actions: WorkbenchActionState = WorkbenchActionState(),
     val actionStates: Map<ActionId, ActionUiState> = emptyMap(),
+    val editor: EditorSettings = EditorSettings(),
+    val uiScale: Float = 0.5f,
     val dataPack: DataPackUiState? = null,
     val problems: ProblemsUiState = ProblemsUiState(),
     val output: OutputUiState = OutputUiState(),

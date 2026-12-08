@@ -187,14 +187,35 @@ class WorkbenchViewModelTest {
     }
 
     @Test
-    fun readOnlyDocumentIsSkippedBySaveAllWithMessage() {
+    fun readOnlyDocumentRejectsEditsBelowTheWidget() {
         val port = FakeWorkspacePort().apply { zip = true }
+        val viewModel = viewModel(port)
+        viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
+        viewModel.dispatch(WorkbenchIntent.OpenFile(file))
+        val editor = viewModel.activeEditor!!
+
+        editor.controller.insertText("changed")
+        viewModel.syncEditorState()
+
+        assertEquals("one", editor.text)
+        assertFalse(viewModel.state.tabs.single().dirty)
+        assertTrue(editor.controller.readOnly)
+    }
+
+    @Test
+    fun readOnlyDocumentIsSkippedBySaveAllWithMessage() {
+        val port = FakeWorkspacePort()
         val viewModel = viewModel(port)
         viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
         viewModel.dispatch(WorkbenchIntent.OpenFile(file))
         val editor = viewModel.activeEditor!!
         editor.controller.insertText("changed")
         viewModel.syncEditorState()
+
+        val document = viewModel.documents.values.single()
+        document.readOnly = true
+        document.session.readOnly = true
+        editor.controller.readOnly = true
 
         viewModel.dispatch(WorkbenchIntent.SaveAll)
 
@@ -203,6 +224,56 @@ class WorkbenchViewModelTest {
         assertTrue(viewModel.pollEffects().any {
             it is WorkbenchEffect.ShowMessage && it.message.text.key == "message.databench.save.read_only"
         })
+    }
+
+    @Test
+    fun uiScaleDefaultsToHalfAndCanBeChanged() {
+        val viewModel = viewModel(FakeWorkspacePort())
+        assertEquals(0.5f, viewModel.state.uiScale)
+
+        viewModel.dispatch(WorkbenchIntent.SetUiScale(1.25f))
+
+        assertEquals(1.25f, viewModel.state.uiScale)
+        assertEquals(1.25f, viewModel.settings.uiScale)
+    }
+
+    @Test
+    fun findActionOpensTheInlineFindState() {
+        val viewModel = viewModel(FakeWorkspacePort())
+        viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
+        viewModel.dispatch(WorkbenchIntent.OpenFile(file))
+
+        viewModel.dispatch(WorkbenchIntent.PerformAction(ActionIds.EDITOR_FIND))
+
+        assertTrue(viewModel.activeEditor!!.search.visible)
+        assertFalse(viewModel.activeEditor!!.search.replaceVisible)
+    }
+
+    @Test
+    fun editorActionMutatesThroughTheViewModelAndUndoesAsOneTransaction() {
+        val viewModel = viewModel(FakeWorkspacePort())
+        viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
+        viewModel.dispatch(WorkbenchIntent.OpenFile(file))
+        val editor = viewModel.activeEditor!!
+        editor.controller.setCaret(0)
+
+        viewModel.dispatch(WorkbenchIntent.PerformAction(ActionIds.EDITOR_DUPLICATE))
+        assertTrue(editor.text.startsWith("one"))
+
+        viewModel.dispatch(WorkbenchIntent.PerformAction(ActionIds.EDITOR_UNDO))
+        assertEquals("one", editor.text)
+    }
+
+    @Test
+    fun readOnlyDocumentDisablesMutatingEditorActions() {
+        val viewModel = viewModel(FakeWorkspacePort().apply { zip = true })
+        viewModel.dispatch(WorkbenchIntent.RefreshWorkspace)
+        viewModel.dispatch(WorkbenchIntent.OpenFile(file))
+
+        val state = viewModel.state.actionStates[ActionIds.EDITOR_DELETE_LINE]
+
+        assertNotNull(state)
+        assertFalse(state!!.enabled)
     }
 
     @Test

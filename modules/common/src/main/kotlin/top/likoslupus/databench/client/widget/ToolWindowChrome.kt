@@ -207,8 +207,8 @@ internal fun WorkbenchChrome.drawStripeItem(
         extractor.setTooltipForNextFrame(
             font,
             Component.literal(if (shortcut != null) "$label  $shortcut" else label),
-            mouseX,
-            mouseY,
+            (mouseX * uiScale()).toInt(),
+            (mouseY * uiScale()).toInt(),
         )
     }
     stripeHits += hit

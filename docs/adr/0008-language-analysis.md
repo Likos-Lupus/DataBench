@@ -1,6 +1,6 @@
 # ADR-0008: Language Analysis Strategy
 
-- Status: Accepted / P0 Gate (API path verified; interactive probes remain manual); field-level source mapping remains a P4 design limit
+- Status: Accepted / P0 Gate; amended in P6 (lexical module location and scope)
 - Date: 2026-12-07
 - Related roadmap: P0, P4
 - Related ADRs: 0004, 0005, 0009
@@ -88,8 +88,8 @@ other versions.
 
 - `RegistryOps.create(JsonOps.INSTANCE, server.registryAccess())` provides the registry-aware
   `DynamicOps`.
-- `Recipe.CODEC`, `Advancement.CODEC`, and `LootTable.DIRECT_CODEC` are the semantic entrypoints used
-  by the probe.
+- `Recipe.CODEC`, `Advancement.CODEC`, and `LootTable.DIRECT_CODEC` are the semantic entrypoints
+  used by the probe.
 - `DataResult.error().message()` exposes a text message only. It does not expose a byte or character
   offset, so a Codec error cannot be mapped to an exact JSON range without additional work.
 - Gson syntax errors can include line/column text in the exception message, but not a node range.
@@ -98,6 +98,18 @@ other versions.
 
 The interactive probe results require an integrated world and remain a manual check. P4 will record
 the supported JSON types and their validation limits.
+
+## P6 Amendment — lexical module location
+
+P6 introduces `modules/language` earlier than P7-01 originally planned. It is a small pure-JVM
+module containing the language id, token kind/span contract, `.mcfunction` and JSON line lexers,
+language detection and a lexical structure analyzer for bracket pairs and fold candidates.
+
+This supersedes the earlier statement that `core` owns the initial `.mcfunction` lexical analysis.
+`core` remains generic text and editing. `language` depends on `core` for `TextRange`, and
+`application`/`presentation` consume it; `common` composes the Minecraft adapters. P7 expands the
+module with parsers, CST/AST models, indexes, completion and diagnostics. No semantic claim is made
+by the P6 lexers.
 
 ## Verification
 

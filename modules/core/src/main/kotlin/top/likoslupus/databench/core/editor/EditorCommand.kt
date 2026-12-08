@@ -37,9 +37,31 @@ sealed interface EditorCommand {
         val motion: DeleteMotion,
     ) : EditorCommand
 
+    data class SmartHome(val extend: Boolean = false) : EditorCommand
+
+    data class SmartEnd(val extend: Boolean = false) : EditorCommand
+
+    data object DeleteLine : EditorCommand
+
+    data object DuplicateLineOrSelection : EditorCommand
+
+    data object JoinLines : EditorCommand
+
+    data object IndentSelection : EditorCommand
+
+    data object UnindentSelection : EditorCommand
+
     data object Newline : EditorCommand
 
     data object Tab : EditorCommand
+
+    data object AddCaretAbove : EditorCommand
+
+    data object AddCaretBelow : EditorCommand
+
+    data object SelectNextOccurrence : EditorCommand
+
+    data object ClearSecondaryCarets : EditorCommand
 
     data object SelectAll : EditorCommand
 
@@ -58,11 +80,22 @@ sealed interface EditorCommand {
 val EditorCommand.mutatesDocument: Boolean
     get() = when (this) {
         is EditorCommand.MoveCaret,
+        is EditorCommand.SmartHome,
+        is EditorCommand.SmartEnd,
+        EditorCommand.AddCaretAbove,
+        EditorCommand.AddCaretBelow,
+        EditorCommand.SelectNextOccurrence,
+        EditorCommand.ClearSecondaryCarets,
         EditorCommand.Copy,
         EditorCommand.SelectAll,
             -> false
 
         is EditorCommand.Delete,
+        EditorCommand.DeleteLine,
+        EditorCommand.DuplicateLineOrSelection,
+        EditorCommand.JoinLines,
+        EditorCommand.IndentSelection,
+        EditorCommand.UnindentSelection,
         EditorCommand.Newline,
         EditorCommand.Tab,
         EditorCommand.Cut,

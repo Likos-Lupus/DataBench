@@ -5,6 +5,8 @@ import top.likoslupus.databench.core.workspace.model.PackId
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
 import top.likoslupus.databench.presentation.action.ActionId
 import top.likoslupus.databench.presentation.editor.EditorGroupId
+import top.likoslupus.databench.presentation.editor.EditorIntent
+import top.likoslupus.databench.presentation.settings.EditorSettings
 
 sealed interface WorkbenchIntent {
 
@@ -83,7 +85,8 @@ sealed interface WorkbenchIntent {
 
     data class SetStripeLabels(val visible: Boolean) : WorkbenchIntent
 
-    data class SetNavigationBar(val position: top.likoslupus.databench.presentation.workbench.NavigationBarPosition) : WorkbenchIntent
+    data class SetNavigationBar(val position: NavigationBarPosition) :
+        WorkbenchIntent
 
     data class SetStripeWidth(
         val anchor: ToolWindowAnchor,
@@ -118,6 +121,12 @@ sealed interface WorkbenchIntent {
     data class SetEditorSplitFraction(val fraction: Double) : WorkbenchIntent
 
     data class ActivateGroup(val group: EditorGroupId) : WorkbenchIntent
+
+    data class ApplyEditorIntent(val intent: EditorIntent) : WorkbenchIntent
+
+    data class UpdateEditorSettings(val settings: EditorSettings) : WorkbenchIntent
+
+    data class SetUiScale(val scale: Float) : WorkbenchIntent
 
     data class OpenProblem(val problemId: Long) : WorkbenchIntent
 

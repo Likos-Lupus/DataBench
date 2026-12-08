@@ -30,18 +30,58 @@ class EditorDocument(
     }
 
     fun replace(range: TextRange, text: String): AppliedEdit {
-        require(range.end <= buffer.length) {
-            "range $range outside document length ${buffer.length}"
-        }
-        val removed = buffer.substring(range.start, range.end)
-        buffer.replace(range.start, range.end, text)
+        val edit = applyOne(range, text)
         version++
         cachedSnapshot = null
-        return AppliedEdit(
-            range = range,
-            removedText = removed,
-            insertedText = text
+        return edit
+    }
+
+    /**
+     * Applies a non-overlapping batch expressed in one pre-edit coordinate space.
+     *
+     * The batch becomes one document version. Edits are applied in descending start-offset order
+     * so ranges remain valid. The returned list preserves that deterministic application order.
+     */
+    fun apply(edits: List<TextEdit>): List<AppliedEdit> {
+        if (edits.isEmpty()) return emptyList()
+        val sorted = edits.sortedWith(
+            compareByDescending<TextEdit> { it.range.start }
+                    .thenByDescending { it.range.end }
         )
+        var previousStart = Int.MAX_VALUE
+        sorted.forEach { edit ->
+            require(edit.range.end <= buffer.length) {
+                "range ${edit.range} outside document length ${buffer.length}"
+            }
+            require(edit.range.end <= previousStart) {
+                "batch edits must not overlap"
+            }
+            previousStart = edit.range.start
+        }
+        val applied = sorted.map { edit ->
+            applyOne(edit.range, edit.text)
+        }
+        version++
+        cachedSnapshot = null
+        return applied
+    }
+
+    /**
+     * Applies edits whose ranges are already expressed in the coordinate space produced by the
+     * preceding edit in the list. Used for undo/redo replay, which must preserve the recorded
+     * application order. The whole sequence still publishes one document version.
+     */
+    fun applySequential(edits: List<TextEdit>): List<AppliedEdit> {
+        if (edits.isEmpty()) return emptyList()
+        val applied = edits.map { edit ->
+            require(edit.range.end <= buffer.length) {
+                "range ${edit.range} outside document length ${buffer.length}"
+            }
+            applyOne(edit.range, edit.text)
+        }
+        version++
+        cachedSnapshot = null
+        return applied
     }
 
     fun insert(offset: Int, text: String): AppliedEdit =
@@ -56,6 +96,19 @@ class EditorDocument(
         version++
         cachedSnapshot = null
         preferredEol = LineEndings.detect(text)
+    }
+
+    private fun applyOne(range: TextRange, text: String): AppliedEdit {
+        require(range.end <= buffer.length) {
+            "range $range outside document length ${buffer.length}"
+        }
+        val removed = buffer.substring(range.start, range.end)
+        buffer.replace(range.start, range.end, text)
+        return AppliedEdit(
+            range = range,
+            removedText = removed,
+            insertedText = text
+        )
     }
 
 }

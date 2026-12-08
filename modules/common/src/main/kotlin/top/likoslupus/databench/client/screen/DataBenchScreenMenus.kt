@@ -30,7 +30,24 @@ internal fun DataBenchScreen.showMainMenu(x: Int, y: Int) {
         action(ActionIds.EDITOR_CUT, separator = true),
         action(ActionIds.EDITOR_COPY),
         action(ActionIds.EDITOR_PASTE),
-        action(ActionIds.EDITOR_SELECT_ALL, separator = true),
+        action(ActionIds.EDITOR_SELECT_ALL),
+        action(ActionIds.EDITOR_FIND, separator = true),
+        action(ActionIds.EDITOR_REPLACE),
+        action(ActionIds.EDITOR_FIND_NEXT),
+        action(ActionIds.EDITOR_FIND_PREVIOUS),
+        action(ActionIds.EDITOR_DELETE_LINE, separator = true),
+        action(ActionIds.EDITOR_DUPLICATE),
+        action(ActionIds.EDITOR_JOIN_LINES),
+        action(ActionIds.EDITOR_INDENT),
+        action(ActionIds.EDITOR_UNINDENT),
+        action(ActionIds.EDITOR_ADD_CARET_ABOVE, separator = true),
+        action(ActionIds.EDITOR_ADD_CARET_BELOW),
+        action(ActionIds.EDITOR_SELECT_NEXT_OCCURRENCE),
+        action(ActionIds.EDITOR_CLEAR_CARETS),
+        action(ActionIds.EDITOR_FOLD, separator = true),
+        action(ActionIds.EDITOR_UNFOLD),
+        action(ActionIds.EDITOR_COLLAPSE_ALL),
+        action(ActionIds.EDITOR_EXPAND_ALL),
     )
     val view = listOf(
         action(ActionIds.TOOLWINDOW_PROJECT),
@@ -182,13 +199,24 @@ internal fun DataBenchScreen.showEditorContext(x: Int, y: Int) {
         ActionIds.EDITOR_COPY,
         ActionIds.EDITOR_PASTE,
         ActionIds.EDITOR_SELECT_ALL,
+        ActionIds.EDITOR_FIND,
+        ActionIds.EDITOR_REPLACE,
+        ActionIds.EDITOR_DELETE_LINE,
+        ActionIds.EDITOR_DUPLICATE,
+        ActionIds.EDITOR_JOIN_LINES,
+        ActionIds.EDITOR_FOLD,
+        ActionIds.EDITOR_UNFOLD,
         ActionIds.FILE_SAVE,
         ActionIds.FILE_REVERT,
     )
     openPopup(
         x, y,
         ids.mapIndexed { index, id ->
-            item(id, state, separatorBefore = index == 6)
+            item(
+                id,
+                state,
+                separatorBefore = index == 6 || index == 8 || index == 13,
+            )
         },
     )
 }

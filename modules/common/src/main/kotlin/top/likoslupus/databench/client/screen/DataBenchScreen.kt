@@ -22,6 +22,7 @@ import top.likoslupus.databench.presentation.state.UiMessage
 import top.likoslupus.databench.presentation.state.WorkbenchUiState
 import top.likoslupus.databench.presentation.state.WorkspaceUiState
 import top.likoslupus.databench.presentation.workbench.*
+import kotlin.math.roundToInt
 
 class DataBenchScreen(
     internal val viewModel: WorkbenchViewModel,
@@ -38,8 +39,20 @@ class DataBenchScreen(
     private var lastCaretDocument: DocumentId? = null
     private var lastCaretOffset: Int = -1
     private var pendingFocus: DocumentId? = null
+    private var physicalWidth = 0
+    private var physicalHeight = 0
+    private var physicalInitialized = false
+    private var appliedUiScale = 1f
 
     override fun init() {
+        if (!physicalInitialized) {
+            physicalWidth = width
+            physicalHeight = height
+            physicalInitialized = true
+        }
+        appliedUiScale = viewModel.state.uiScale.coerceIn(0.5f, 2f)
+        width = (physicalWidth / appliedUiScale).roundToInt().coerceAtLeast(1)
+        height = (physicalHeight / appliedUiScale).roundToInt().coerceAtLeast(1)
         clearWidgets()
         popups.clear()
         projectTree = null
@@ -54,6 +67,7 @@ class DataBenchScreen(
             state = { viewModel.state },
             breadcrumbs = { WorkbenchContentBuilder.breadcrumbs(viewModel.state) },
             font = font,
+            uiScale = { appliedUiScale },
             onAction = { viewModel.performAction(it) },
             onToolWindow = { id ->
                 viewModel.dispatch(
@@ -99,6 +113,24 @@ class DataBenchScreen(
 
     override fun tick() {
         super.tick()
+        val scale = viewModel.state.uiScale.coerceIn(0.5f, 2f)
+        val expectedWidth = (physicalWidth / scale).roundToInt().coerceAtLeast(1)
+        val expectedHeight = (physicalHeight / scale).roundToInt().coerceAtLeast(1)
+        if (scale != appliedUiScale || width != expectedWidth || height != expectedHeight) {
+            val oldExpectedWidth = (physicalWidth / appliedUiScale).roundToInt().coerceAtLeast(1)
+            val oldExpectedHeight = (physicalHeight / appliedUiScale).roundToInt().coerceAtLeast(1)
+            if (scale != appliedUiScale &&
+                (width != oldExpectedWidth || height != oldExpectedHeight)
+            ) {
+                physicalWidth = width
+                physicalHeight = height
+            } else if (scale == appliedUiScale) {
+                physicalWidth = width
+                physicalHeight = height
+            }
+            init()
+            return
+        }
         viewModel.syncEditorState()
         val activeEditor = viewModel.activeEditor
         val activeId = viewModel.state.activeDocumentId
@@ -122,10 +154,10 @@ class DataBenchScreen(
     }
 
     override fun resize(width: Int, height: Int) {
-        super.resize(width, height)
-        if (::chrome.isInitialized) {
-            syncLayout()
-        }
+        physicalWidth = width
+        physicalHeight = height
+        physicalInitialized = true
+        init()
     }
 
     private fun syncLayout() {
@@ -278,6 +310,7 @@ class DataBenchScreen(
             items = items,
             font = font,
             maxHeight = (height - top - 8).coerceAtLeast(60),
+            uiScale = { appliedUiScale },
             onAction = {
                 closePopup()
                 viewModel.performAction(it)
@@ -450,7 +483,8 @@ class DataBenchScreen(
     ) {
         extractor.fill(
             0, 0,
-            width, height,
+            physicalWidth.coerceAtLeast(width),
+            physicalHeight.coerceAtLeast(height),
             ColorTokens.BACKGROUND
         )
     }
@@ -461,60 +495,72 @@ class DataBenchScreen(
         mouseY: Int,
         partialTick: Float,
     ) {
-        super.extractRenderState(extractor, mouseX, mouseY, partialTick)
-        val state = viewModel.state
-        if (state.editorSplitEnabled) {
-            val rect = chrome.rects().editor
-            val primary = (rect.width * state.editorSplitFraction).toInt()
-            if (mouseX in rect.x + primary - 3..rect.x + primary + SizeTokens.SPLITTER + 3 &&
-                mouseY in rect.y..<rect.bottom
-            ) {
-                extractor.requestCursor(com.mojang.blaze3d.platform.cursor.CursorTypes.RESIZE_EW)
-            }
-            extractor.fill(
-                rect.x + primary,
-                rect.y,
-                rect.x + primary + SizeTokens.SPLITTER,
-                rect.bottom,
-                ColorTokens.BORDER,
-            )
-        }
-        if (state.tabs.isEmpty()) {
-            val rect = chrome.rects().editor
-            val hint = when (val workspace = state.workspace) {
-                WorkspaceUiState.Loading -> Component.translatable("screen.databench.workspace.loading")
-                is WorkspaceUiState.Failed -> WorkspaceMessages.error(workspace.error).toComponent()
-                else -> Component.translatable("screen.databench.no_file.hint")
-            }
-            extractor.centeredText(
-                font,
-                hint,
-                rect.x + rect.width / 2, rect.y + 56,
-                if (state.workspace is WorkspaceUiState.Failed) ColorTokens.ERROR else ColorTokens.TEXT_DISABLED,
-            )
-        }
-        state.dataPack?.metadataError?.let { error ->
-            if (!state.busy) {
-                extractor.text(
-                    font,
-                    error,
-                    chrome.rects().editor.x + SpacingTokens.L, chrome.rects().editor.y + 6,
-                    ColorTokens.ERROR,
+        val scale = appliedUiScale
+        val logicalMouseX = (mouseX / scale).roundToInt()
+        val logicalMouseY = (mouseY / scale).roundToInt()
+        val pose = extractor.pose()
+        pose.pushMatrix()
+        pose.scale(scale, scale)
+        try {
+            super.extractRenderState(extractor, logicalMouseX, logicalMouseY, partialTick)
+            val state = viewModel.state
+            if (state.editorSplitEnabled) {
+                val rect = chrome.rects().editor
+                val primary = (rect.width * state.editorSplitFraction).toInt()
+                if (logicalMouseX in rect.x + primary - 3..rect.x + primary + SizeTokens.SPLITTER + 3 &&
+                    logicalMouseY in rect.y..<rect.bottom
+                ) {
+                    extractor.requestCursor(com.mojang.blaze3d.platform.cursor.CursorTypes.RESIZE_EW)
+                }
+                extractor.fill(
+                    rect.x + primary,
+                    rect.y,
+                    rect.x + primary + SizeTokens.SPLITTER,
+                    rect.bottom,
+                    ColorTokens.BORDER,
                 )
             }
-        }
-        statusMessage?.let { message ->
-            val rect = chrome.rects().status
-            extractor.text(
-                font,
-                message.toComponent(),
-                chrome.rects().editor.x + SpacingTokens.L, rect.y - font.lineHeight - 2,
-                when (message.severity) {
-                    MessageSeverity.INFO -> ColorTokens.TEXT_SECONDARY
-                    MessageSeverity.WARNING -> ColorTokens.WARNING
-                    MessageSeverity.ERROR -> ColorTokens.ERROR
-                },
-            )
+            if (state.tabs.isEmpty()) {
+                val rect = chrome.rects().editor
+                val hint = when (val workspace = state.workspace) {
+                    WorkspaceUiState.Loading -> Component.translatable("screen.databench.workspace.loading")
+                    is WorkspaceUiState.Failed -> WorkspaceMessages.error(workspace.error)
+                            .toComponent()
+
+                    else -> Component.translatable("screen.databench.no_file.hint")
+                }
+                extractor.centeredText(
+                    font,
+                    hint,
+                    rect.x + rect.width / 2, rect.y + 56,
+                    if (state.workspace is WorkspaceUiState.Failed) ColorTokens.ERROR else ColorTokens.TEXT_DISABLED,
+                )
+            }
+            state.dataPack?.metadataError?.let { error ->
+                if (!state.busy) {
+                    extractor.text(
+                        font,
+                        error,
+                        chrome.rects().editor.x + SpacingTokens.L, chrome.rects().editor.y + 6,
+                        ColorTokens.ERROR,
+                    )
+                }
+            }
+            statusMessage?.let { message ->
+                val rect = chrome.rects().status
+                extractor.text(
+                    font,
+                    message.toComponent(),
+                    chrome.rects().editor.x + SpacingTokens.L, rect.y - font.lineHeight - 2,
+                    when (message.severity) {
+                        MessageSeverity.INFO -> ColorTokens.TEXT_SECONDARY
+                        MessageSeverity.WARNING -> ColorTokens.WARNING
+                        MessageSeverity.ERROR -> ColorTokens.ERROR
+                    },
+                )
+            }
+        } finally {
+            pose.popMatrix()
         }
     }
 
@@ -522,31 +568,34 @@ class DataBenchScreen(
         event: MouseButtonEvent,
         doubleClick: Boolean,
     ): Boolean {
+        val scaled = logicalEvent(event)
         if (popups.isNotEmpty()) {
-            val hitPopup = popups.lastOrNull { it.isMouseOver(event.x(), event.y()) }
+            val hitPopup = popups.lastOrNull { it.isMouseOver(scaled.x(), scaled.y()) }
             if (hitPopup != null) {
-                return hitPopup.mouseClicked(event, doubleClick)
+                return hitPopup.mouseClicked(scaled, doubleClick)
             }
             closePopup()
             return true
         }
 
-        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT &&
-            editorHost.beginSplitDrag(event.x().toInt(), event.y().toInt(), chrome.rects().editor)
+        if (scaled.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT &&
+            editorHost.beginSplitDrag(scaled.x().toInt(), scaled.y().toInt(), chrome.rects().editor)
         ) {
             return true
         }
 
-        if (super.mouseClicked(event, doubleClick)) return true
-        return chrome.mouseClicked(event, doubleClick)
+        if (super.mouseClicked(scaled, doubleClick)) return true
+        return chrome.mouseClicked(scaled, doubleClick)
     }
 
     override fun mouseMoved(mouseX: Double, mouseY: Double) {
-        val hit = popups.lastOrNull { it.isMouseOver(mouseX, mouseY) }
+        val x = mouseX / appliedUiScale
+        val y = mouseY / appliedUiScale
+        val hit = popups.lastOrNull { it.isMouseOver(x, y) }
         if (hit != null) {
-            hit.mouseMoved(mouseX, mouseY)
+            hit.mouseMoved(x, y)
         } else {
-            super.mouseMoved(mouseX, mouseY)
+            super.mouseMoved(x, y)
         }
     }
 
@@ -555,18 +604,47 @@ class DataBenchScreen(
         dragX: Double,
         dragY: Double,
     ): Boolean {
-        if (chrome.mouseDragged(event, dragX, dragY)) return true
-        if (editorHost.dragSplit(event.x().toInt(), chrome.rects().editor)) {
+        val scaled = logicalEvent(event)
+        if (chrome.mouseDragged(scaled, dragX / appliedUiScale, dragY / appliedUiScale)) return true
+        if (editorHost.dragSplit(scaled.x().toInt(), chrome.rects().editor)) {
             return true
         }
-        return super.mouseDragged(event, dragX, dragY)
+        return super.mouseDragged(
+            scaled,
+            dragX / appliedUiScale,
+            dragY / appliedUiScale,
+        )
     }
 
+    override fun mouseScrolled(
+        mouseX: Double,
+        mouseY: Double,
+        scrollX: Double,
+        scrollY: Double,
+    ): Boolean =
+        super.mouseScrolled(
+            mouseX / appliedUiScale,
+            mouseY / appliedUiScale,
+            scrollX,
+            scrollY,
+        )
+
     override fun mouseReleased(event: MouseButtonEvent): Boolean {
-        if (chrome.mouseReleased(event)) return true
+        val scaled = logicalEvent(event)
+        if (chrome.mouseReleased(scaled)) return true
         if (editorHost.endSplitDrag()) return true
-        return super.mouseReleased(event)
+        return super.mouseReleased(scaled)
     }
+
+    override fun isMouseOver(mouseX: Double, mouseY: Double): Boolean =
+        super.isMouseOver(mouseX / appliedUiScale, mouseY / appliedUiScale)
+
+    private fun logicalEvent(event: MouseButtonEvent): MouseButtonEvent =
+        MouseButtonEvent(
+            event.x() / appliedUiScale,
+            event.y() / appliedUiScale,
+            event.buttonInfo(),
+        )
 
     override fun keyPressed(event: KeyEvent): Boolean {
         popups.lastOrNull()?.let { popup ->
@@ -576,6 +654,10 @@ class DataBenchScreen(
             } else {
                 popup.keyPressed(event)
             }
+        }
+
+        if (event.key() == GLFW.GLFW_KEY_ESCAPE && editorHost.handleEscape()) {
+            return true
         }
 
         val imeActive = editorHost.isImeComposing()

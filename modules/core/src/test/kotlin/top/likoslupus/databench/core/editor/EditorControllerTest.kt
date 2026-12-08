@@ -163,7 +163,7 @@ class EditorControllerTest {
         assertEquals("    a\r\nb", controller.text())
 
         assertTrue(controller.dispatch(EditorCommand.Newline))
-        assertEquals("    \r\na\r\nb", controller.text())
+        assertEquals("    \r\n    a\r\nb", controller.text())
     }
 
     @Test

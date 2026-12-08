@@ -665,113 +665,192 @@ is complete.
 
 **Objective:** Make the central editor a serious code editor, not a plain multiline text renderer.
 
+**Status:** implemented in the working tree. Automated tests, architecture check and both Loader
+builds pass. A Fabric client smoke and interactive editor check were performed; CJK IME/clipboard
+and NeoForge visual checks remain outstanding in the P6 verification note below. P6 is not claimed
+as a fully exited phase until those checks run.
+
 ## P6-01 — Separate editor presentation from rendering
 
-- [ ] Add `EditorViewModel`.
-- [ ] Define immutable editor state: document version, caret, selections, scroll, read-only,
-  language, diagnostics, folding, and completion state.
-- [ ] Route edit commands through the editor controller/application boundary.
-- [ ] Make `CodeEditorWidget` a renderer/input adapter.
-- [ ] Preserve current Gap Buffer and UndoManager.
+- [x] Add `EditorDocumentSession` and `EditorViewModel`.
+- [x] Define immutable `EditorViewState`: document version/snapshot, selection set, primary caret,
+  scroll, read-only, language, settings, folding, lexical decorations, search state and undo flags.
+- [x] Route edit commands and text input through `EditorViewModel`.
+- [x] Make `CodeEditorWidget` an input/focus adapter over `EditorRenderer`, `EditorLayoutEngine` and
+  `EditorGeometry`.
+- [x] Preserve the Gap Buffer and move to a shared document-scoped `UndoManager`.
+- [x] Share text, baseline and undo across split views; keep caret, selection, scroll, fold and
+  search state per view.
 
 **Acceptance:** editor rendering does not own the document lifecycle or workspace save behavior.
 
 ## P6-02 — Add lexical syntax highlighting
 
-- [ ] Define token types and source ranges.
-- [ ] Implement initial lexer/highlighter for `.mcfunction`.
-- [ ] Implement JSON token highlighting.
-- [ ] Cache line/token results by document version.
-- [ ] Render only visible lines.
-- [ ] Add tests for strings, comments, escapes, incomplete tokens, and Unicode.
+- [x] Introduce the pure-JVM `modules/language` with language/token/span contracts.
+- [x] Implement `.mcfunction` and JSON line lexers.
+- [x] Detect language by file name and fall back to plain text.
+- [x] Cache visible-line token spans by document version in a bounded per-view cache.
+- [x] Derive bracket pairs and fold candidates from lexical punctuation only.
+- [x] Render visible token spans through `EditorTokenPalette`; no colors in lexer code.
+- [x] Add lexer fixtures for strings, comments, escapes, incomplete tokens, Unicode, tabs and
+  absolute line offsets.
 
-**Acceptance:** syntax coloring is driven by tokens, not file-wide hard-coded text color.
+**Acceptance:** syntax coloring is driven by tokens, not a file-wide hard-coded text color.
+Whole-document async lexing is not used in P6; visible lines are lexed synchronously and cached.
 
 ## P6-03 — Improve editing commands
 
-- [ ] Smart Home/End.
-- [ ] Delete line.
-- [ ] Duplicate line/selection.
-- [ ] Join lines.
-- [ ] Indent/unindent selection.
-- [ ] Smart newline and indentation.
-- [ ] Auto-pair brackets/quotes where safe.
-- [ ] Skip over closing pair.
-- [ ] Configurable tab width and spaces/tabs.
+- [x] Smart Home/End.
+- [x] Delete line with first/middle/last/only-line behaviour.
+- [x] Duplicate line or selection.
+- [x] Join lines with a separator only when needed.
+- [x] Indent/unindent all touched logical lines.
+- [x] Smart newline and bracket-aware indentation.
+- [x] Auto-pair brackets/quotes and skip over matching closers.
+- [x] Configurable tab width, spaces/tabs mode and auto-pair setting.
+- [x] Every command is one undo transaction; CRLF/LF and surrogate pairs are preserved.
 
 **Acceptance:** each command is one predictable undo transaction.
 
 ## P6-04 — Multi-caret and richer selection
 
-- [ ] Replace single `Selection` ownership with a collection of selections.
-- [ ] Preserve primary caret identity.
-- [ ] Add add-caret-above/below.
-- [ ] Add select-next-occurrence only when behavior is unambiguous.
-- [ ] Add rectangular selection if it can be implemented without breaking IME.
-- [ ] Apply edits in descending offset order.
-- [ ] Add undo/redo tests for multiple carets.
+- [x] Replace single `Selection` ownership with an immutable selection set and stable caret ids.
+- [x] Preserve primary caret identity through add/remove and editing.
+- [x] Add caret above/below using the renderer's visual x when available.
+- [x] Select next occurrence with IntelliJ-style word-first behaviour and non-overlapping matches.
+- [x] Apply multi-caret typing/deletion/paste/indent as one batch and one undo entry.
+- [x] Normalize surrogate boundaries, duplicate carets and overlapping selections.
+- [x] Shared document undo across split views with origin-view selection restoration.
+- [ ] Rectangular selection: deferred. It requires a fully tested visual-column model with tabs, CJK
+  and IME; ordinary multi-caret editing is complete.
 
 **Acceptance:** multi-caret edits are deterministic and undo as one user operation.
 
 ## P6-05 — Folding and editor decorations
 
-- [ ] Add folding region model.
-- [ ] Add fold/unfold actions.
-- [ ] Add bracket matching.
-- [ ] Add gutter decoration model.
-- [ ] Add diagnostic markers and error stripe.
-- [ ] Add search match decorations.
-- [ ] Add breadcrumb source model.
+- [x] Add stable fold-region and per-view folding state.
+- [x] Fold/unfold, collapse all, expand all.
+- [x] Gutter fold markers with usable hit targets.
+- [x] Bracket matching from lexical punctuation, ignoring strings/comments.
+- [x] Generic immutable decoration model for search, active match and bracket match.
+- [x] Search match decorations and active-match highlight.
+- [ ] Overview ruler/error stripe: deferred. No diagnostic provider exists before P8, and an extra
+  ruler was not added without real markers.
+- [x] Existing P5 path breadcrumbs remain; no duplicate breadcrumb bar.
 
-**Acceptance:** decorations are supplied by editor/language state, not calculated inside drawing
-code.
+**Acceptance:** decorations are supplied by editor state, not calculated inside drawing code.
 
-## P6-06 — Search in file
+## P6-06 — Find and Replace in the current file
 
-- [ ] Find.
-- [ ] Replace.
-- [ ] Replace All in current file.
-- [ ] Case-sensitive/whole-word options.
-- [ ] Search result highlighting.
-- [ ] Navigate next/previous match.
+- [x] Inline Find/Replace bar inside the editor viewport.
+- [x] Case-sensitive and Unicode-aware whole-word options.
+- [x] Next/previous navigation with wrap.
+- [x] Replace current.
+- [x] Replace All as one atomic edit and one undo transaction.
+- [x] Search/active-match decorations; active matches inside folds expand the fold.
+- [x] Action ids, localized labels and verified IntelliJ-style shortcuts (`Ctrl+F`, `Ctrl+R`,
+  `F3`, `Shift+F3`).
+- [x] Unicode, CJK, emoji, CRLF and empty-document tests.
 
 **Acceptance:** search works with Unicode and does not corrupt document offsets.
 
 ## P6-07 — Editor settings
 
-- [ ] Font size.
-- [ ] Tab width.
-- [ ] Indentation mode.
-- [ ] Line numbers.
-- [ ] Soft wrap.
-- [ ] Show whitespace.
-- [ ] Auto-pair settings.
-- [ ] Current-line highlight.
-- [ ] Editor keymap overrides where justified.
+- [x] Tab width.
+- [x] Indentation mode (spaces/tabs).
+- [x] Line numbers.
+- [x] Show whitespace (none/trailing/all).
+- [x] Auto-pair setting.
+- [x] Current-line highlight.
+- [ ] Font size: not exposed. Minecraft's `Font` has no safe runtime size API; faking it by changing
+  line height would break glyph, caret and hit-test geometry.
+- [ ] Soft wrap: not exposed. It requires one visual-row model shared by draw, hit testing, caret,
+  IME and vertical navigation; this phase does not ship a misleading toggle.
+- [x] Whole-workbench IDE zoom: default 50%, adjustable 50–200% in 10% steps, persisted in schema
+  version 4 with version-2/3 compatibility.
+- [x] Settings persist through schema version 4 with backward compatibility and live application to
+  all open editor views.
 
 **Acceptance:** settings persist and do not require restarting the world.
 
 ## P6-08 — Editor performance and input gate
 
-- [ ] Benchmark 1k, 10k, and large synthetic line counts.
-- [ ] Test CJK IME composition/commit.
-- [ ] Test clipboard and paste.
-- [ ] Test surrogate pairs and CRLF.
-- [ ] Test scrolling while background analysis updates.
-- [ ] Verify no full document re-render is forced by unrelated tool-window state changes.
+- [x] 1k/10k/50k-line editing, batch-edit and search tests.
+- [x] Visible-row rendering; bounded layout and token caches; no document-wide lexing in the draw
+  callback.
+- [x] Automatic whole-document fold-structure refresh disabled above 20,000 lines and hard-capped at
+  50,000.
+- [x] Search results recomputed after mutation; no async result can overwrite newer state.
+- [x] Unit coverage for CJK, surrogate pairs, CRLF, tabs and multi-caret edits.
+- [ ] Manual in-game CJK IME, clipboard, GUI-scale and both-Loader visual checks: outstanding in
+  this environment (no graphical client session was used). See the verification note.
 
-**P6 exit gate:** the editor is comfortable for sustained code editing and remains responsive.
+**P6 exit gate:** the automated editor, build and architecture gates pass. Manual in-game checks
+remain required before declaring the phase fully exited.
 
----
+## P6-09 — Final review and phase exit
+
+- [x] Reviewed the diff for scope creep and duplicated command/action logic.
+- [x] Reviewed module boundaries: core/language/application/presentation/common remain acyclic and
+  pure-JVM modules contain no Minecraft types.
+- [x] Updated `DESIGN.md`, ADR-0005/0008/0009/0012/0013, added ADR-0014 and updated the ADR index.
+- [x] Updated `docs/REFERENCES.md` with the verified IntelliJ keymap source.
+- [x] Updated P7-01 to expand the language module introduced in P6.
+- [x] Ran `./gradlew test`, `./gradlew checkArchitecture`, both Loader builds and `./gradlew build`.
+- [ ] Complete the remaining in-game CJK IME, clipboard, split-view and narrow-width checks before
+  marking P6 fully exited.
+
+## P6 verification note
+
+Automated commands:
+
+- `./gradlew test`
+- `./gradlew checkArchitecture`
+- `./gradlew :26.1.2-fabric:build`
+- `./gradlew :26.1.2-neoforge:build`
+- `./gradlew build`
+
+Final automated result: 245 tests pass (core 100, language 22, application 12, presentation 80,
+common 31), `checkArchitecture` passes, and both Loader builds pass.
+
+Benchmark fixtures are deterministic operation tests rather than wall-clock assertions:
+10,000-line multi-caret edit/undo, 50,000-line batch edit/undo, 10,000 search matches, 10,000
+mcfunction lines tokenized, 5,000 JSON lines tokenized and a 5,000-key JSON structure analyzed.
+
+Fabric 26.1.2 client manual checks performed:
+
+- Launched the real client, entered the existing test world and opened DataBench with F8.
+- Opened `tick.mcfunction` and `pack.mcmeta` through Search Everywhere.
+- Verified command/argument coloring, JSON property/string/number coloring, `.mcmeta` JSON
+  detection, line numbers, current-line highlight, gutter fold markers and bracket-pair highlight.
+- Opened inline Find with Ctrl+F, typed a query, saw match count/active match and case/whole-word
+  toggles; opened Replace with Ctrl+R and inspected the replacement controls.
+- Duplicated a line with Ctrl+D and restored it with Ctrl+Z.
+- Verified the status bar line/column/language/dirty state and the absence of a bottom tool-window
+  icon strip at both the 854x480 and large-window layouts.
+- Confirmed the editor remains the central work area when the window is resized.
+- Verified the whole-workbench 50% IDE zoom: the layout fills the physical window while rendering at
+  half density, with editor content, gutter and chrome scaled together.
+- Fixed tooltip anchoring under zoom by converting logical tooltip coordinates back to physical
+  coordinates; the final tooltip position is pending a short interactive re-check.
+
+NeoForge 26.1.2.130 client smoke: launched to the main menu with the mod and Kotlin for Forge
+loaded. The editor screen was not opened in the NeoForge client during this pass.
+
+Still unverified interactively: CJK IME composition/cancel/commit, clipboard with multiple carets,
+in-game split-view undo behaviour (covered by presentation tests), fold collapse through the
+shortcut in the test window, narrow-width clipping below the tested sizes, and clicking through the
+new Appearance zoom row.
 
 # P7 — Language Engine and Project Index
 
 **Objective:** Build the semantic foundation required for real IntelliJ-style code intelligence.
 
-## P7-01 — Create the pure-JVM language module
+## P7-01 — Expand the pure-JVM language module
 
-- [ ] Add `modules/language`.
-- [ ] Add language API types.
+- [x] Add `modules/language` (introduced in P6; amended by ADR-0014).
+- [x] Add language API types and lexical token contracts.
+- [ ] Add parser/index API types.
 - [ ] Add `LanguageId` and file-type detection.
 - [ ] Add versioned `MinecraftVersionProfile`.
 - [ ] Add parser result and analysis result models.

@@ -46,12 +46,15 @@ class Keymap(
             move(EditorKey.RIGHT, CaretMotion.WORD_RIGHT, ctrl = true)
             move(EditorKey.UP, CaretMotion.UP)
             move(EditorKey.DOWN, CaretMotion.DOWN)
-            move(EditorKey.HOME, CaretMotion.LINE_START)
             move(EditorKey.HOME, CaretMotion.DOCUMENT_START, ctrl = true)
-            move(EditorKey.END, CaretMotion.LINE_END)
             move(EditorKey.END, CaretMotion.DOCUMENT_END, ctrl = true)
             move(EditorKey.PAGE_UP, CaretMotion.PAGE_UP)
             move(EditorKey.PAGE_DOWN, CaretMotion.PAGE_DOWN)
+
+            bind(EditorKey.HOME, command = EditorCommand.SmartHome())
+            bind(EditorKey.HOME, shift = true, command = EditorCommand.SmartHome(extend = true))
+            bind(EditorKey.END, command = EditorCommand.SmartEnd())
+            bind(EditorKey.END, shift = true, command = EditorCommand.SmartEnd(extend = true))
 
             bind(
                 EditorKey.BACKSPACE,
@@ -78,6 +81,11 @@ class Keymap(
             bind(
                 EditorKey.TAB,
                 command = EditorCommand.Tab
+            )
+            bind(
+                EditorKey.TAB,
+                shift = true,
+                command = EditorCommand.UnindentSelection
             )
 
             bind(
@@ -109,11 +117,6 @@ class Keymap(
                 EditorKey.Z,
                 ctrl = true,
                 shift = true,
-                command = EditorCommand.Redo
-            )
-            bind(
-                EditorKey.Y,
-                ctrl = true,
                 command = EditorCommand.Redo
             )
 

@@ -46,7 +46,7 @@ class KeymapTest {
             keymap.commandFor(EditorKey.Z, ctrl = true, shift = true, alt = false),
         )
         assertEquals(
-            EditorCommand.Redo,
+            null,
             keymap.commandFor(EditorKey.Y, ctrl = true, shift = false, alt = false),
         )
     }

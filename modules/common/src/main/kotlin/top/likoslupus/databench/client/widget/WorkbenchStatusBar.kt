@@ -30,6 +30,7 @@ internal fun WorkbenchChrome.drawBreadcrumbs(
                 ColorTokens.PANEL_SECONDARY
             )
             extractor.fill(
+
                 bar.x, bar.y,
                 bar.right, bar.y + 1,
                 ColorTokens.BORDER
@@ -162,6 +163,15 @@ internal fun WorkbenchChrome.drawStatus(
 
     val right = buildString {
         append("Ln ${status.line}, Col ${status.column}")
+        if (status.selectionCount > 1) {
+            append("  ")
+            append(
+                Component.translatable(
+                    "status.databench.carets",
+                    status.selectionCount,
+                ).string
+            )
+        }
         if (status.selectionLength > 0) {
             append("  Sel ${status.selectionLength}")
         }
@@ -214,6 +224,7 @@ internal fun WorkbenchChrome.drawStatus(
         statusHits += hit
         cursor = left - SpacingTokens.M
     }
+
     val serverLabel = when (status.server) {
         "Integrated" -> Component.translatable("status.databench.server.integrated").string
         "Disconnected" -> Component.translatable("status.databench.server.disconnected").string

@@ -883,6 +883,10 @@ The concrete interfaces should be refined as implementation proceeds. Do not exp
 - Invalidate the workspace and close worker resources when the Integrated Server closes.
 - A closed workspace must not accept late callbacks that mutate a new workspace.
 
+Lexing for drawing is line-bounded and synchronous. Whole-document lexical structure is derived only
+for editor features that need it and carries a size guard; whole-document semantic analysis belongs
+on the language worker executor with explicit version/generation guards.
+
 Keep the current explicit executor/`CompletionStage` model unless a separate ADR proves a
 coroutine-based design is compatible across both loader runtimes.
 
@@ -950,7 +954,20 @@ Required editor capability set:
 
 Do not implement a minimap before the core editor, navigation, and diagnostics are reliable.
 
-### 7.3 Text buffer choice
+### 7.3 Editor presentation boundary
+
+Editor behavior and rendering meet at an immutable `EditorViewState`: document snapshot and version,
+selection set, scroll, settings, folding, search and decorations. A document session owns text, the
+saved baseline and undo history; each editor view owns caret, selection, scroll, fold and search
+state. `CodeEditorWidget` is an input/focus adapter. Drawing, font-aware layout, hit testing and
+token colors belong to the Minecraft adapter, not to the editor model.
+
+Rendering is limited to visible logical rows. Token spans and line layouts live in bounded caches
+keyed by document version and the layout inputs that affect them. Whole-document lexical structure
+is used only for folding and bracket matching, is cached by version, and is never rebuilt from the
+render callback.
+
+### 7.4 Text buffer choice
 
 Keep the current Gap Buffer until benchmarks show it is a bottleneck.
 
@@ -1534,6 +1551,9 @@ implementing against Minecraft 26.1.x.
 - [IntelliJ IDEA — Search Everywhere](https://www.jetbrains.com/help/idea/searching-everywhere.html)
 - [IntelliJ IDEA — Configure keyboard shortcuts](https://www.jetbrains.com/help/idea/configuring-keyboard-and-mouse-shortcuts.html)
 - [IntelliJ IDEA — Editor basics](https://www.jetbrains.com/help/idea/using-code-editor.html)
+- [IntelliJ IDEA — Predefined Windows keymap](https://www.jetbrains.com/help/idea/reference-keymap-win-default.html)
+- Installed IntelliJ IDEA 2026.3 keymap source:
+  `lib/intellij.platform.resources.jar!/keymaps/$default.xml`
 - [IntelliJ IDEA — Rename refactorings](https://www.jetbrains.com/help/idea/rename-refactorings.html)
 - [IntelliJ IDEA — Get results and fix problems](https://www.jetbrains.com/help/idea/resolving-problems.html)
 - [IntelliJ Platform — Overview](https://plugins.jetbrains.com/docs/intellij/intellij-platform.html)

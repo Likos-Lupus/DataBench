@@ -16,12 +16,16 @@ import top.likoslupus.databench.client.theme.SpacingTokens
 import top.likoslupus.databench.client.widget.FlatButton
 import top.likoslupus.databench.client.widget.ToolWindowList
 import top.likoslupus.databench.client.widget.ToolWindowRow
+import top.likoslupus.databench.core.editor.IndentationMode
 import top.likoslupus.databench.presentation.action.ActionId
 import top.likoslupus.databench.presentation.action.ActionIcon
+import top.likoslupus.databench.presentation.settings.EditorSettings
+import top.likoslupus.databench.presentation.settings.WhitespaceDisplay
 import top.likoslupus.databench.presentation.state.UiText
 import top.likoslupus.databench.presentation.workbench.NavigationBarPosition
 import top.likoslupus.databench.presentation.workbench.WorkbenchIntent
 import top.likoslupus.databench.presentation.workbench.WorkbenchViewModel
+import kotlin.math.roundToInt
 
 class SettingsScreen(
     private val viewModel: WorkbenchViewModel,
@@ -29,9 +33,11 @@ class SettingsScreen(
 ) : Screen(Component.translatable("screen.databench.settings")) {
 
     private enum class Page(val labelKey: String) {
+
         APPEARANCE("screen.databench.settings.appearance.page"),
         KEYMAP("screen.databench.settings.keymap.page"),
         EDITOR("screen.databench.settings.editor.page"),
+
     }
 
     private lateinit var search: EditBox
@@ -43,6 +49,8 @@ class SettingsScreen(
     private var keymapReset: FlatButton? = null
     private var initialShowNames = true
     private var initialNavigation = NavigationBarPosition.STATUS
+    private var initialEditor = EditorSettings()
+    private var initialUiScale = 0.5f
 
     private val panelWidth: Int
         get() = minOf(820, width - 16).coerceAtLeast(240)
@@ -68,6 +76,8 @@ class SettingsScreen(
     override fun init() {
         initialShowNames = viewModel.state.layout.showStripeLabels
         initialNavigation = viewModel.state.layout.navigationBar
+        initialEditor = viewModel.state.editor
+        initialUiScale = viewModel.state.uiScale
         search = EditBox(
             font,
             panelX + SpacingTokens.L,
@@ -155,6 +165,7 @@ class SettingsScreen(
                 label = Component.translatable("screen.databench.settings.apply"),
                 font = font,
                 onPress = {
+                    captureBaseline()
                     message = Component.translatable("screen.databench.settings.applied").string
                 },
             )
@@ -281,14 +292,7 @@ class SettingsScreen(
 
         when (page) {
             Page.APPEARANCE -> drawAppearance(extractor, mouseX, mouseY)
-            Page.EDITOR -> extractor.text(
-                font,
-                Component.translatable("screen.databench.settings.editor.placeholder"),
-                contentX + SpacingTokens.XL,
-                contentY + 70,
-                ColorTokens.TEXT_DISABLED,
-            )
-
+            Page.EDITOR -> drawEditor(extractor, mouseX, mouseY)
             Page.KEYMAP -> drawKeymapStatus(extractor)
         }
 
@@ -315,11 +319,13 @@ class SettingsScreen(
                     if (viewModel.state.layout.showStripeLabels) "✓" else "",
             "screen.databench.settings.navigation" to
                     Component.translatable(navigationKey()).string,
+            "screen.databench.settings.ui_scale" to
+                    "${(viewModel.state.uiScale * 100).roundToInt()}%",
             "screen.databench.settings.reset_layout" to "",
         )
         rows.forEachIndexed { index, (label, value) ->
             val y = appearanceRowY(index)
-            if (index < 3 && mouseX in contentX + SpacingTokens.XL..<contentX + contentWidth - 12 &&
+            if (mouseX in contentX + SpacingTokens.XL..<contentX + contentWidth - 12 &&
                 mouseY in y - 3..<y + 16
             ) {
                 extractor.fill(
@@ -330,7 +336,60 @@ class SettingsScreen(
                     ColorTokens.HOVER,
                 )
             }
-            if (index == 3 && mouseX in contentX + SpacingTokens.XL..<contentX + contentWidth - 12 &&
+            extractor.text(
+                font,
+                Component.translatable(label),
+                contentX + SpacingTokens.XL,
+                y,
+                ColorTokens.TEXT_PRIMARY,
+            )
+            if (value.isNotEmpty()) {
+                extractor.text(
+                    font,
+                    value,
+                    contentX + contentWidth - SpacingTokens.XL - font.width(value),
+                    y,
+                    ColorTokens.TEXT_SECONDARY,
+                )
+            }
+        }
+    }
+
+    private fun drawEditor(
+        extractor: GuiGraphicsExtractor,
+        mouseX: Int,
+        mouseY: Int,
+    ) {
+        val editor = viewModel.state.editor
+        val rows = listOf(
+            "screen.databench.settings.editor.tab_width" to
+                    editor.tabWidth.toString(),
+            "screen.databench.settings.editor.indentation" to
+                    Component.translatable(
+                        if (editor.indentationMode == IndentationMode.TABS) {
+                            "screen.databench.settings.editor.tabs"
+                        } else {
+                            "screen.databench.settings.editor.spaces"
+                        }
+                    ).string,
+            "screen.databench.settings.editor.line_numbers" to
+                    if (editor.showLineNumbers) "✓" else "",
+            "screen.databench.settings.editor.current_line" to
+                    if (editor.highlightCurrentLine) "✓" else "",
+            "screen.databench.settings.editor.whitespace" to
+                    Component.translatable(
+                        when (editor.whitespace) {
+                            WhitespaceDisplay.NONE -> "screen.databench.settings.editor.whitespace.none"
+                            WhitespaceDisplay.TRAILING -> "screen.databench.settings.editor.whitespace.trailing"
+                            WhitespaceDisplay.ALL -> "screen.databench.settings.editor.whitespace.all"
+                        }
+                    ).string,
+            "screen.databench.settings.editor.auto_pair" to
+                    if (editor.autoPair) "✓" else "",
+        )
+        rows.forEachIndexed { index, (label, value) ->
+            val y = appearanceRowY(index)
+            if (mouseX in contentX + SpacingTokens.XL..<contentX + contentWidth - 12 &&
                 mouseY in y - 3..<y + 16
             ) {
                 extractor.fill(
@@ -401,7 +460,7 @@ class SettingsScreen(
         }
 
         if (page == Page.APPEARANCE) {
-            val index = (0..3).firstOrNull { my in appearanceRowY(it) - 3..<appearanceRowY(it) + 16 }
+            val index = (0..4).firstOrNull { my in appearanceRowY(it) - 3..<appearanceRowY(it) + 16 }
             when (index) {
                 1 -> viewModel.dispatch(
                     WorkbenchIntent.SetStripeLabels(!viewModel.state.layout.showStripeLabels)
@@ -411,9 +470,38 @@ class SettingsScreen(
                     WorkbenchIntent.SetNavigationBar(nextNavigation())
                 )
 
-                3 -> viewModel.resetLayout()
+                3 -> viewModel.dispatch(
+                    WorkbenchIntent.SetUiScale(nextUiScale(viewModel.state.uiScale))
+                )
+
+                4 -> viewModel.resetLayout()
             }
             if (index != null) return true
+        }
+
+        if (page == Page.EDITOR) {
+            val index = (0..5).firstOrNull { my in appearanceRowY(it) - 3..<appearanceRowY(it) + 16 }
+            if (index != null) {
+                val editor = viewModel.state.editor
+                val updated = when (index) {
+                    0 -> editor.copy(tabWidth = nextTabWidth(editor.tabWidth))
+                    1 -> editor.copy(
+                        indentationMode = if (editor.indentationMode == IndentationMode.TABS) {
+                            IndentationMode.SPACES
+                        } else {
+                            IndentationMode.TABS
+                        }
+                    )
+
+                    2 -> editor.copy(showLineNumbers = !editor.showLineNumbers)
+                    3 -> editor.copy(highlightCurrentLine = !editor.highlightCurrentLine)
+                    4 -> editor.copy(whitespace = nextWhitespace(editor.whitespace))
+                    5 -> editor.copy(autoPair = !editor.autoPair)
+                    else -> editor
+                }
+                viewModel.dispatch(WorkbenchIntent.UpdateEditorSettings(updated))
+                return true
+            }
         }
 
         if (mx in panelX + panelWidth - 22..<panelX + panelWidth - 6 &&
@@ -514,6 +602,11 @@ class SettingsScreen(
     private fun appearanceRowY(index: Int): Int =
         contentY + 48 + index * 24
 
+    private fun nextUiScale(current: Float): Float {
+        val levels = (5..20).map { it / 10f }
+        return levels.firstOrNull { it > current + 0.001f } ?: levels.first()
+    }
+
     private fun navigationKey(): String =
         when (viewModel.state.layout.navigationBar) {
             NavigationBarPosition.STATUS -> "screen.databench.settings.navigation.status"
@@ -528,13 +621,42 @@ class SettingsScreen(
             NavigationBarPosition.HIDDEN -> NavigationBarPosition.STATUS
         }
 
+    private fun nextTabWidth(current: Int): Int =
+        when (current) {
+            2 -> 4
+            4 -> 8
+            else -> 2
+        }
+
+    private fun nextWhitespace(current: WhitespaceDisplay): WhitespaceDisplay =
+        when (current) {
+            WhitespaceDisplay.NONE -> WhitespaceDisplay.TRAILING
+            WhitespaceDisplay.TRAILING -> WhitespaceDisplay.ALL
+            WhitespaceDisplay.ALL -> WhitespaceDisplay.NONE
+        }
+
+    private fun captureBaseline() {
+        initialShowNames = viewModel.state.layout.showStripeLabels
+        initialNavigation = viewModel.state.layout.navigationBar
+        initialEditor = viewModel.state.editor
+        initialUiScale = viewModel.state.uiScale
+    }
+
     private fun finish(commit: Boolean) {
-        if (!commit) {
+        if (commit) {
+            captureBaseline()
+        } else {
             if (viewModel.state.layout.showStripeLabels != initialShowNames) {
                 viewModel.dispatch(WorkbenchIntent.SetStripeLabels(initialShowNames))
             }
             if (viewModel.state.layout.navigationBar != initialNavigation) {
                 viewModel.dispatch(WorkbenchIntent.SetNavigationBar(initialNavigation))
+            }
+            if (viewModel.state.editor != initialEditor) {
+                viewModel.dispatch(WorkbenchIntent.UpdateEditorSettings(initialEditor))
+            }
+            if (viewModel.state.uiScale != initialUiScale) {
+                viewModel.dispatch(WorkbenchIntent.SetUiScale(initialUiScale))
             }
         }
         minecraft.execute { minecraft.setScreen(back) }

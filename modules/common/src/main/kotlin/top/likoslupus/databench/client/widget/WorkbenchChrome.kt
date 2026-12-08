@@ -1,8 +1,8 @@
 package top.likoslupus.databench.client.widget
 
+import com.mojang.blaze3d.platform.cursor.CursorTypes
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import com.mojang.blaze3d.platform.cursor.CursorTypes
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.narration.NarratedElementType
 import net.minecraft.client.gui.narration.NarrationElementOutput
@@ -30,6 +30,7 @@ class WorkbenchChrome(
     private val state: () -> WorkbenchUiState,
     internal val breadcrumbs: () -> List<BreadcrumbSegment>,
     internal val font: Font,
+    internal val uiScale: () -> Float,
     private val onAction: (ActionId) -> Unit,
     private val onToolWindow: (ToolWindowId) -> Unit,
     private val onHideZone: (ToolWindowZone) -> Unit,

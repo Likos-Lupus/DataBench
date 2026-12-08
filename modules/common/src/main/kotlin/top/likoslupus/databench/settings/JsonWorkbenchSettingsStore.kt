@@ -4,11 +4,14 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import top.likoslupus.databench.core.editor.IndentationMode
 import top.likoslupus.databench.presentation.action.ActionId
 import top.likoslupus.databench.presentation.action.ActionRegistry
 import top.likoslupus.databench.presentation.keymap.KeyGesture
 import top.likoslupus.databench.presentation.keymap.KeymapConfig
 import top.likoslupus.databench.presentation.keymap.KeymapParser
+import top.likoslupus.databench.presentation.settings.EditorSettings
+import top.likoslupus.databench.presentation.settings.WhitespaceDisplay
 import top.likoslupus.databench.presentation.settings.WorkbenchSettings
 import top.likoslupus.databench.presentation.settings.WorkbenchSettingsStore
 import top.likoslupus.databench.presentation.workbench.*
@@ -50,11 +53,13 @@ class JsonWorkbenchSettingsStore(
 
     private fun encode(settings: WorkbenchSettings): JsonObject {
         val root = JsonObject()
-        root.addProperty("version", 2)
+        root.addProperty("version", 4)
         root.add("layout", encodeLayout(settings.layout))
         root.add("keymap", encodeKeymap(settings.keymap))
+        root.add("editor", encodeEditor(settings.editor))
         root.addProperty("editorSplitEnabled", settings.editorSplitEnabled)
         root.addProperty("editorSplitFraction", settings.editorSplitFraction)
+        root.addProperty("uiScale", settings.uiScale.toDouble())
         val recent = JsonArray()
         settings.recentFiles.forEach(recent::add)
         root.add("recentFiles", recent)
@@ -93,6 +98,16 @@ class JsonWorkbenchSettingsStore(
             addProperty("maximized", layout.maximized)
             addProperty("fraction", layout.fraction)
             addProperty("splitFraction", layout.splitFraction)
+        }
+
+    private fun encodeEditor(editor: EditorSettings): JsonObject =
+        JsonObject().apply {
+            addProperty("tabWidth", editor.tabWidth)
+            addProperty("indentationMode", editor.indentationMode.name)
+            addProperty("showLineNumbers", editor.showLineNumbers)
+            addProperty("highlightCurrentLine", editor.highlightCurrentLine)
+            addProperty("whitespace", editor.whitespace.name)
+            addProperty("autoPair", editor.autoPair)
         }
 
     private fun encodeKeymap(keymap: KeymapConfig): JsonObject {
@@ -152,6 +167,10 @@ class JsonWorkbenchSettingsStore(
                 ?.let(::decodeKeymap)
             ?: defaults.keymap
 
+        val editor = root.getAsJsonObject("editor")
+                ?.let { decodeEditor(it, defaults.editor) }
+            ?: defaults.editor
+
         val recent = root.getAsJsonArray("recentFiles")
                 ?.mapNotNull { element -> runCatching { element.asString }.getOrNull() }
             ?: emptyList()
@@ -159,6 +178,7 @@ class JsonWorkbenchSettingsStore(
         return WorkbenchSettings(
             layout = layout,
             keymap = keymap,
+            editor = editor,
             editorSplitEnabled = root.get("editorSplitEnabled")
                     ?.takeIf { it.isJsonPrimitive }
                     ?.asBoolean
@@ -168,8 +188,42 @@ class JsonWorkbenchSettingsStore(
                     ?.asDouble
                 ?: defaults.editorSplitFraction,
             recentFiles = recent,
+            uiScale = root.get("uiScale")
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+                    ?.asFloat
+                ?: defaults.uiScale,
         ).normalized()
     }
+
+    private fun decodeEditor(raw: JsonObject, fallback: EditorSettings): EditorSettings =
+        EditorSettings(
+            tabWidth = raw.get("tabWidth")
+                    ?.takeIf { it.isJsonPrimitive }
+                    ?.let { runCatching { it.asInt }.getOrNull() }
+                ?: fallback.tabWidth,
+            indentationMode = raw.get("indentationMode")
+                    ?.takeIf { it.isJsonPrimitive }
+                    ?.let { runCatching { it.asString }.getOrNull() }
+                    ?.let { name -> IndentationMode.entries.firstOrNull { it.name == name } }
+                ?: fallback.indentationMode,
+            showLineNumbers = raw.get("showLineNumbers")
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
+                    ?.asBoolean
+                ?: fallback.showLineNumbers,
+            highlightCurrentLine = raw.get("highlightCurrentLine")
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
+                    ?.asBoolean
+                ?: fallback.highlightCurrentLine,
+            whitespace = raw.get("whitespace")
+                    ?.takeIf { it.isJsonPrimitive }
+                    ?.let { runCatching { it.asString }.getOrNull() }
+                    ?.let { name -> WhitespaceDisplay.entries.firstOrNull { it.name == name } }
+                ?: fallback.whitespace,
+            autoPair = raw.get("autoPair")
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
+                    ?.asBoolean
+                ?: fallback.autoPair,
+        ).normalized()
 
     private fun decodeZone(raw: JsonObject?, fallback: ZoneLayout): ZoneLayout {
         if (raw == null) return fallback

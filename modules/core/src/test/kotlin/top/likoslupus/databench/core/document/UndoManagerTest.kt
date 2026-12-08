@@ -5,19 +5,22 @@ import org.junit.jupiter.api.Test
 
 class UndoManagerTest {
 
+    private fun single(anchor: Int, caret: Int = anchor): EditorSelectionSet =
+        EditorSelectionSet.single(Selection(anchor, caret))
+
     @Test
     fun groupedTypingIsOneUndoEntry() {
         val document = EditorDocument("")
         val undo = UndoManager()
-        val before = Selection(0, 0)
+        val before = single(0)
 
         undo.begin(before, "typing")
         repeat(30) { index ->
             val offset = document.length
             val edit = document.replace(TextRange.caret(offset), "a")
-            undo.add(edit, Selection(index + 1, index + 1))
+            undo.add(edit, single(index + 1))
         }
-        undo.end(Selection(30, 30))
+        undo.end(single(30))
 
         assertEquals(
             30,
@@ -33,7 +36,7 @@ class UndoManagerTest {
             entry.selectionBefore
         )
         assertEquals(
-            Selection(30, 30),
+            single(30),
             entry.selectionAfter
         )
 
@@ -52,8 +55,8 @@ class UndoManagerTest {
         val edit = document.replace(TextRange.caret(0), paste)
         undo.record(
             edit,
-            Selection(0, 0),
-            Selection(500, 500)
+            single(0),
+            single(500)
         )
 
         val entry = undo.undo()!!
@@ -68,8 +71,8 @@ class UndoManagerTest {
         val first = document.replace(TextRange.caret(0), "a")
         undo.record(
             first,
-            Selection(0, 0),
-            Selection(1, 1)
+            single(0),
+            single(1)
         )
         assertFalse(undo.canRedo)
         assertNotNull(undo.undo())
@@ -78,8 +81,8 @@ class UndoManagerTest {
         val second = document.replace(TextRange.caret(document.length), "b")
         undo.record(
             second,
-            Selection(1, 1),
-            Selection(2, 2)
+            single(1),
+            single(2)
         )
         assertFalse(undo.canRedo)
     }
@@ -95,13 +98,45 @@ class UndoManagerTest {
             )
             undo.record(
                 edit,
-                Selection(it, it),
-                Selection(it + 1, it + 1)
+                single(it),
+                single(it + 1)
             )
         }
         assertNotNull(undo.undo())
         assertNotNull(undo.undo())
         assertTrue(undo.undo() == null)
+    }
+
+    @Test
+    fun multiEditTransactionRecordsAllEditsInApplicationOrder() {
+        val document = EditorDocument("abcdef")
+        val undo = UndoManager()
+        val edits = listOf(
+            TextEdit(TextRange(4, 6), "XY"),
+            TextEdit(TextRange(0, 2), "AB")
+        )
+        val applied = document.apply(edits)
+
+        undo.record(applied, single(0), single(6))
+
+        val entry = undo.undo()!!
+        assertEquals(2, entry.edits.size)
+        assertEquals(4, entry.edits.first().range.start)
+        assertEquals(0, entry.edits.last().range.start)
+    }
+
+    @Test
+    fun originViewIsRecorded() {
+        val document = EditorDocument("a")
+        val undo = UndoManager()
+        undo.record(
+            document.replace(TextRange(0, 1), "b"),
+            single(0),
+            single(1),
+            originView = "SECONDARY",
+        )
+
+        assertEquals("SECONDARY", undo.undo()!!.originView)
     }
 
 }

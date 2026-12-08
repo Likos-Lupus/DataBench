@@ -2,6 +2,7 @@ import top.likoslupus.databench.build.ArchitectureCheckTask
 
 val moduleProjects = listOf(
     ":modules:core",
+    ":modules:language",
     ":modules:application",
     ":modules:presentation",
     ":modules:common",
@@ -34,6 +35,7 @@ tasks.register<ArchitectureCheckTask>("checkArchitecture") {
     importRules.set(
         mapOf(
             "modules/core/src" to platformNeutralImports,
+            "modules/language/src" to platformNeutralImports,
             "modules/application/src" to uiFreeImports,
             "modules/presentation/src" to uiFreeImports,
             "modules/common/src" to listOf("net.fabricmc", "net.neoforged"),
@@ -48,6 +50,12 @@ tasks.register<ArchitectureCheckTask>("checkArchitecture") {
         mapOf(
             "modules/core/build.gradle.kts" to listOf(
                 ":modules",
+                ":platform"
+            ),
+            "modules/language/build.gradle.kts" to listOf(
+                ":modules:application",
+                ":modules:presentation",
+                ":modules:common",
                 ":platform"
             ),
             "modules/application/build.gradle.kts" to listOf(

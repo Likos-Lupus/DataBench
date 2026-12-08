@@ -34,6 +34,21 @@ object KeymapDefaults {
         ActionIds.EDITOR_COPY to chord(KeyToken.C, ctrl = true),
         ActionIds.EDITOR_PASTE to chord(KeyToken.V, ctrl = true),
         ActionIds.EDITOR_SELECT_ALL to chord(KeyToken.A, ctrl = true),
+        ActionIds.EDITOR_FIND to chord(KeyToken.F, ctrl = true),
+        ActionIds.EDITOR_REPLACE to chord(KeyToken.R, ctrl = true),
+        ActionIds.EDITOR_FIND_NEXT to chord(KeyToken.F3),
+        ActionIds.EDITOR_FIND_PREVIOUS to chord(KeyToken.F3, shift = true),
+        ActionIds.EDITOR_DELETE_LINE to chord(KeyToken.Y, ctrl = true),
+        ActionIds.EDITOR_DUPLICATE to chord(KeyToken.D, ctrl = true),
+        ActionIds.EDITOR_JOIN_LINES to chord(KeyToken.J, ctrl = true, shift = true),
+        ActionIds.EDITOR_SELECT_NEXT_OCCURRENCE to chord(KeyToken.J, alt = true),
+        ActionIds.EDITOR_CLEAR_CARETS to chord(KeyToken.J, alt = true, shift = true),
+        ActionIds.EDITOR_ADD_CARET_ABOVE to doubleChord(KeyToken.UP, ctrl = true),
+        ActionIds.EDITOR_ADD_CARET_BELOW to doubleChord(KeyToken.DOWN, ctrl = true),
+        ActionIds.EDITOR_FOLD to chord(KeyToken.MINUS, ctrl = true),
+        ActionIds.EDITOR_UNFOLD to chord(KeyToken.EQUALS, ctrl = true),
+        ActionIds.EDITOR_COLLAPSE_ALL to chord(KeyToken.MINUS, ctrl = true, shift = true),
+        ActionIds.EDITOR_EXPAND_ALL to chord(KeyToken.EQUALS, ctrl = true, shift = true),
         ActionIds.EDITOR_CONTEXT_ACTIONS to chord(KeyToken.ENTER, alt = true),
         ActionIds.EDITOR_COMPLETE to chord(KeyToken.SPACE, ctrl = true),
         ActionIds.EDITOR_SMART_COMPLETE to chord(KeyToken.SPACE, ctrl = true, shift = true),
@@ -61,5 +76,20 @@ object KeymapDefaults {
 
     private fun doubleTap(key: KeyToken): KeyGesture =
         KeyGesture.DoubleTap(key)
+
+    private fun doubleChord(
+        key: KeyToken,
+        ctrl: Boolean = false,
+        alt: Boolean = false,
+        shift: Boolean = false,
+    ): KeyGesture.DoubleChord =
+        KeyGesture.DoubleChord(
+            KeyStroke(
+                key,
+                ctrl = ctrl,
+                alt = alt,
+                shift = shift,
+            )
+        )
 
 }

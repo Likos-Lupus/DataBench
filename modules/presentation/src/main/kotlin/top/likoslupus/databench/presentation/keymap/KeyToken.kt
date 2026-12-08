@@ -68,7 +68,10 @@ enum class KeyToken(val label: String) {
     PAGE_DOWN("PageDown"),
     DELETE("Delete"),
     BACKSPACE("Backspace"),
-    INSERT("Insert");
+    INSERT("Insert"),
+    MINUS("Minus"),
+    EQUALS("Equals"),
+    PERIOD("Period");
 
     companion object {
 

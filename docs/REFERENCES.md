@@ -93,7 +93,24 @@
     - Candidate for P7+ only; recheck the official Maven coordinates and API when entering the Paper
       phase.
 
-## 7. Version-Checking Principles
+## 7. IntelliJ IDEA 2026.3 Interaction References
+
+- [Predefined Windows keymap](https://www.jetbrains.com/help/idea/reference-keymap-win-default.html)
+    - Confirms Find Next `F3`, Delete Line `Ctrl+Y`, Duplicate Line or Selection `Ctrl+D`, and Next
+      Occurrence shortcuts used by P6.
+- Installed IntelliJ IDEA 2026.3 platform resources:
+  `lib/intellij.platform.resources.jar!/keymaps/$default.xml`
+    - Inspected for `Find` (`control F`), `Replace` (`control R`), `FindNext` (`F3`),
+      `FindPrevious` (`shift F3`), `EditorDeleteLine` (`control Y`), `EditorDuplicate`
+      (`control D`), `EditorJoinLines` (`control shift J`), `SelectNextOccurrence` (`alt J`),
+      `UnselectPreviousOccurrence` (`alt shift J`), `ExpandRegion`/`CollapseRegion`
+      (`control EQUALS`/`control MINUS`), their `control shift` variants, and caret cloning.
+- [Multiple cursors and selection ranges](https://www.jetbrains.com/help/idea/multicursor.html)
+    - Confirms the double-`Ctrl`+`Up`/`Down` caret cloning gesture.
+- [Find and replace text in file](https://www.jetbrains.com/help/idea/finding-and-replacing-text-in-file.html)
+    - Confirms the in-editor Find/Replace interaction model used by P6.
+
+## 8. Version-Checking Principles
 
 1. Official documentation and compatibility lists in actual release files take precedence over
    inferences based on version numbers.

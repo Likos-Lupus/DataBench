@@ -6,16 +6,18 @@ class UndoManager(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
 
     data class Entry(
         val edits: List<AppliedEdit>,
-        val selectionBefore: Selection,
-        val selectionAfter: Selection,
+        val selectionBefore: EditorSelectionSet,
+        val selectionAfter: EditorSelectionSet,
+        val originView: String? = null,
     )
 
     private val undoStack = ArrayDeque<Entry>()
     private val redoStack = ArrayDeque<Entry>()
 
     private var activeKey: String? = null
-    private var activeBefore: Selection? = null
-    private var activeAfter: Selection? = null
+    private var activeBefore: EditorSelectionSet? = null
+    private var activeAfter: EditorSelectionSet? = null
+    private var activeOrigin: String? = null
     private val activeEdits = mutableListOf<AppliedEdit>()
 
     init {
@@ -25,23 +27,28 @@ class UndoManager(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
     val canUndo: Boolean get() = undoStack.isNotEmpty() || activeEdits.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
 
-    fun begin(selectionBefore: Selection, mergeKey: String?) {
-        if (activeBefore != null && activeKey == mergeKey) return
+    fun begin(
+        selectionBefore: EditorSelectionSet,
+        mergeKey: String?,
+        originView: String? = null,
+    ) {
+        if (activeBefore != null && activeKey == mergeKey && activeOrigin == originView) return
         commitActive()
         redoStack.clear()
         activeKey = mergeKey
         activeBefore = selectionBefore
         activeAfter = selectionBefore
+        activeOrigin = originView
         activeEdits.clear()
     }
 
-    fun add(edit: AppliedEdit, selectionAfter: Selection) {
+    fun add(edit: AppliedEdit, selectionAfter: EditorSelectionSet) {
         checkNotNull(activeBefore) { "begin() must be called before add()" }
         activeEdits += edit
         activeAfter = selectionAfter
     }
 
-    fun end(selectionAfter: Selection) {
+    fun end(selectionAfter: EditorSelectionSet) {
         if (activeBefore == null) return
         activeAfter = selectionAfter
         commitActive()
@@ -49,11 +56,23 @@ class UndoManager(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
 
     fun record(
         edit: AppliedEdit,
-        selectionBefore: Selection,
-        selectionAfter: Selection
+        selectionBefore: EditorSelectionSet,
+        selectionAfter: EditorSelectionSet,
+        originView: String? = null,
+    ) {
+        record(listOf(edit), selectionBefore, selectionAfter, originView)
+    }
+
+    fun record(
+        edits: List<AppliedEdit>,
+        selectionBefore: EditorSelectionSet,
+        selectionAfter: EditorSelectionSet,
+        originView: String? = null,
     ) {
         commitActive()
-        push(Entry(listOf(edit), selectionBefore, selectionAfter))
+        redoStack.clear()
+        if (edits.isEmpty()) return
+        push(Entry(edits.toList(), selectionBefore, selectionAfter, originView))
     }
 
     fun undo(): Entry? {
@@ -80,6 +99,7 @@ class UndoManager(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
         activeKey = null
         activeBefore = null
         activeAfter = null
+        activeOrigin = null
         activeEdits.clear()
     }
 
@@ -88,15 +108,17 @@ class UndoManager(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
         if (before != null && activeEdits.isNotEmpty()) {
             push(
                 Entry(
-                    activeEdits.toList(),
-                    before,
-                    activeAfter ?: before
+                    edits = activeEdits.toList(),
+                    selectionBefore = before,
+                    selectionAfter = activeAfter ?: before,
+                    originView = activeOrigin,
                 )
             )
         }
         activeKey = null
         activeBefore = null
         activeAfter = null
+        activeOrigin = null
         activeEdits.clear()
     }
 

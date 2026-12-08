@@ -44,6 +44,55 @@ class KeymapTest {
     }
 
     @Test
+    fun parsesAndFormatsDoubleChord() {
+        val gesture = KeymapParser.parse("Ctrl+Up Ctrl+Up")
+
+        assertEquals(
+            KeyGesture.DoubleChord(KeyStroke(KeyToken.UP, ctrl = true)),
+            gesture,
+        )
+        assertEquals("Ctrl+Up Ctrl+Up", KeymapParser.format(gesture!!))
+    }
+
+    @Test
+    fun editorDefaultsFollowIntellijShortcuts() {
+        val config = KeymapConfig.default()
+
+        assertEquals(
+            "Ctrl+F",
+            config.bindingFor(ActionIds.EDITOR_FIND)?.displayName,
+        )
+        assertEquals(
+            "Ctrl+R",
+            config.bindingFor(ActionIds.EDITOR_REPLACE)?.displayName,
+        )
+        assertEquals(
+            "F3",
+            config.bindingFor(ActionIds.EDITOR_FIND_NEXT)?.displayName
+        )
+        assertEquals(
+            "Shift+F3",
+            config.bindingFor(ActionIds.EDITOR_FIND_PREVIOUS)?.displayName,
+        )
+        assertEquals(
+            "Ctrl+Y",
+            config.bindingFor(ActionIds.EDITOR_DELETE_LINE)?.displayName
+        )
+        assertEquals(
+            "Ctrl+D",
+            config.bindingFor(ActionIds.EDITOR_DUPLICATE)?.displayName
+        )
+        assertEquals(
+            "Ctrl+Shift+J",
+            config.bindingFor(ActionIds.EDITOR_JOIN_LINES)?.displayName,
+        )
+        assertEquals(
+            "Alt+J",
+            config.bindingFor(ActionIds.EDITOR_SELECT_NEXT_OCCURRENCE)?.displayName,
+        )
+    }
+
+    @Test
     fun defaultKeymapHasNoConflicts() {
         assertTrue(KeymapConfig.default().conflicts().isEmpty())
     }

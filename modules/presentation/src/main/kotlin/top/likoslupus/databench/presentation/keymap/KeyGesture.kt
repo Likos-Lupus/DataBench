@@ -22,4 +22,13 @@ sealed interface KeyGesture {
 
     }
 
+    data class DoubleChord(
+        val stroke: KeyStroke,
+    ) : KeyGesture {
+
+        override val displayName: String
+            get() = "${stroke.displayName} ${stroke.displayName}"
+
+    }
+
 }

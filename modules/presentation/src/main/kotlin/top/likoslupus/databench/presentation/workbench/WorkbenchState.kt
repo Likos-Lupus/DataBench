@@ -6,7 +6,7 @@ import top.likoslupus.databench.presentation.action.ActionIds
 import top.likoslupus.databench.presentation.action.ActionRegistry
 import top.likoslupus.databench.presentation.action.ActionUiState
 import top.likoslupus.databench.presentation.editor.EditorGroupId
-import top.likoslupus.databench.presentation.editor.EditorSession
+import top.likoslupus.databench.presentation.editor.EditorViewModel
 import top.likoslupus.databench.presentation.project.ProjectTreeFilter
 import top.likoslupus.databench.presentation.state.*
 
@@ -63,7 +63,7 @@ internal fun WorkbenchViewModel.buildState(): WorkbenchUiState {
                 } else {
                     document.name
                 },
-                dirty = document.sessions.values.any { it.isDirty },
+                dirty = document.session.isDirty,
                 readOnly = document.readOnly,
                 pinned = document.pinned,
                 group = groups.entries.firstOrNull { document.documentId in it.value.documents }?.key
@@ -92,6 +92,8 @@ internal fun WorkbenchViewModel.buildState(): WorkbenchUiState {
             canDelete = actionStates[ActionIds.FILE_DELETE]?.enabled == true,
         ),
         actionStates = actionStates,
+        editor = editorSettings,
+        uiScale = uiScale,
         dataPack = dataPack,
         problems = ProblemsUiState(problems.toList(), selectedProblemId),
         output = outputState,
@@ -125,18 +127,29 @@ internal fun WorkbenchViewModel.buildActionStates(): Map<ActionId, ActionUiState
 
 internal fun WorkbenchViewModel.buildStatus(
     active: WorkbenchViewModel.OpenDocumentState?,
-    view: EditorSession?,
+    view: EditorViewModel?,
 ): StatusBarUiState {
     val index = view?.controller?.lineIndex()
-    val caret = view?.controller?.selection?.caret ?: 0
-    val selection = view?.controller?.selection?.normalizedRange()
-    val line = index?.lineOf(caret)?.plus(1) ?: 1
-    val column = index?.columnOf(caret)?.plus(1) ?: 1
+    val selections = view?.controller?.selections
+    val documentText = view?.text
+    val caret = (selections?.primary?.caret ?: 0)
+            .coerceIn(0, documentText?.length ?: 0)
+    val caretLineIndex = index?.lineOf(caret) ?: 0
+    val line = caretLineIndex + 1
+    val lineStart = index?.lineStart(caretLineIndex) ?: 0
+    val column = documentText?.codePointCount(lineStart, caret)?.plus(1) ?: 1
     val path = active?.path
-    val language = path?.fileName
-            ?.substringAfterLast('.', "")
-            ?.uppercase()
-            ?.ifEmpty { null }
+    val language = when {
+        view == null -> null
+        view.language == top.likoslupus.databench.language.api.LanguageId.MCFUNCTION ->
+            "mcfunction"
+
+        view.language == top.likoslupus.databench.language.api.LanguageId.JSON -> "JSON"
+        else -> path?.fileName
+                ?.substringAfterLast('.', "")
+                ?.uppercase()
+                ?.ifEmpty { null }
+    }
     val lineEndings = when (view?.controller?.preferredEol) {
         "\r\n" -> "CRLF"
         else -> "LF"
@@ -146,7 +159,8 @@ internal fun WorkbenchViewModel.buildStatus(
         packName = path?.packId?.value,
         line = line,
         column = column,
-        selectionLength = selection?.length ?: 0,
+        selectionLength = selections?.totalSelectionLength ?: 0,
+        selectionCount = selections?.selections?.size ?: 0,
         language = language,
         lineEndings = lineEndings,
         readOnly = active?.readOnly ?: true,
