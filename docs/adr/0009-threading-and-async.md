@@ -81,3 +81,24 @@ code.
 - Old Workspace tasks do not write files after a world switch.
 - Worker results do not access destroyed Widgets after the Screen closes.
 - Reload does not block the Client Thread.
+
+## P7 Amendment — language executor and generation guards
+
+P7 implements the whole-document analysis path without introducing coroutines:
+
+- `WorkspaceHandle` owns a separate bounded `ThreadPoolExecutor` for language analysis. It is not
+  the workspace I/O executor. Its array queue is bounded and its rejection policy never runs parser
+  work on the caller thread.
+- `LanguageAnalysisCoordinator` checks an `AnalysisStamp` before work and before publication. The
+  stamp includes document identity/version, workspace generation, optional runtime generation,
+  Minecraft profile and content hash. Superseded requests for the same document are cancelled.
+- Parser, schema and semantic work runs on the analysis executor. Brigadier command batches run on
+  the integrated server thread through `MinecraftServer.submit`, are limited to 128 lines per batch
+  and 5,000 lines per document, and are asynchronous to the client.
+- Runtime registry/tag/pack/command data is captured on the server thread and published as immutable
+  DTOs. No live `MinecraftServer`, `RegistryAccess`, dispatcher or Codec crosses into the language
+  engine.
+- Closing a document, switching worlds, invalidating the workspace and shutting down all cancel
+  outstanding work and close the language session; the workspace executor shutdown closes the worker
+  threads.
+- No `.get()`, `.join()` or `runBlocking` is used on the client or server thread.

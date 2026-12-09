@@ -24,6 +24,7 @@ dependencies {
     minecraft("com.mojang:minecraft:$minecraftVersion")
 
     api(project(":modules:core"))
+    api(project(":modules:language"))
     api(project(":modules:application"))
     api(project(":modules:presentation"))
 

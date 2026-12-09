@@ -72,6 +72,7 @@ internal fun WorkbenchViewModel.applySaveAll(result: SaveAllResult) {
             is DocumentSaveResult.Saved -> {
                 document.stamp = save.stamp
                 document.session.markSaved(outcome.text)
+                notifyLanguage(document)
             }
 
             is DocumentSaveResult.ReadOnly -> {
@@ -199,6 +200,7 @@ internal fun WorkbenchViewModel.openFile(path: WorkspacePath) {
                     )
                     documents[document.documentId] = document
                     addToGroup(document, activeGroup)
+                    notifyLanguage(document)
                     documentSession.views[EditorGroupId.PRIMARY]?.let {
                         it.setSettings(editorSettings)
                         it.ensureDerived()
@@ -272,8 +274,11 @@ internal fun WorkbenchViewModel.closeDocument(documentId: DocumentId) {
 }
 
 internal fun WorkbenchViewModel.removeDocument(documentId: DocumentId) {
-    val document = documents.remove(documentId)
+    val document = documents[documentId]
         ?: return
+    val wasDirty = isDirty(document)
+    documents.remove(documentId)
+    languageEvents?.documentClosed(documentId, document.path, wasDirty)
 
     groups.values.forEach { group ->
         group.documents.remove(documentId)
@@ -316,6 +321,11 @@ internal fun WorkbenchViewModel.closeOthers(documentId: DocumentId) {
         }
         if (!inOtherGroup) {
             documents.remove(document.documentId)
+            languageEvents?.documentClosed(
+                document.documentId,
+                document.path,
+                isDirty(document),
+            )
         }
     }
     if (keep != null) group.activeId = keep.documentId
@@ -336,11 +346,15 @@ internal fun WorkbenchViewModel.closeAll() {
         )
         return
     }
+    val closed = documents.values.toList()
     groupsToClose.forEach {
         it.documents.clear()
         it.activeId = null
     }
     documents.clear()
+    closed.forEach { document ->
+        languageEvents?.documentClosed(document.documentId, document.path, false)
+    }
     editorSplitEnabled = false
     activeGroup = EditorGroupId.PRIMARY
     persistSettings()
@@ -468,6 +482,7 @@ internal fun WorkbenchViewModel.revertDocument(documentId: DocumentId, confirmed
                         "File",
                         UiText("output.databench.file.reverted", document.path.toString()),
                     )
+                    notifyLanguage(document)
                     publish()
                 }
             }
@@ -495,5 +510,6 @@ fun WorkbenchViewModel.discardAll() {
         document.session.revertToBaseline()
     }
     lastDirty.clear()
+    documents.values.forEach { notifyLanguage(it) }
     publish()
 }

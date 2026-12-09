@@ -846,124 +846,196 @@ new Appearance zoom row.
 
 **Objective:** Build the semantic foundation required for real IntelliJ-style code intelligence.
 
+Status: P7 implementation is present in the working tree. Automated gates pass. In-game adapter and
+runtime capture smoke checks remain outstanding, so P7 is not marked product-complete.
+
+## P7-00 — Baseline and design note
+
+- [x] Audit the P6 document, editor, workspace and language implementation.
+- [x] Record the baseline test failure (`McFunctionLexerTest.fullLineCommentsOnly`) and fix the
+  indented-comment lexer branch.
+- [x] Record the baseline failure, parser/index decisions and Brigadier/Codec thread strategy in
+  `DESIGN.md` and ADR-0015.
+
 ## P7-01 — Expand the pure-JVM language module
 
-- [x] Add `modules/language` (introduced in P6; amended by ADR-0014).
-- [x] Add language API types and lexical token contracts.
-- [ ] Add parser/index API types.
-- [ ] Add `LanguageId` and file-type detection.
-- [ ] Add versioned `MinecraftVersionProfile`.
-- [ ] Add parser result and analysis result models.
-- [ ] Add source-range and document-version contracts.
-- [ ] Add module dependency checks.
+- [x] Keep the P6 lexical API and add parser/index API types.
+- [x] Keep `LanguageId`, file-type detection and `MinecraftVersionProfile.CURRENT_26_1_2`.
+- [x] Add immutable analysis request/stamp/result models.
+- [x] Add source-range, document-version, workspace-generation and runtime-generation contracts.
+- [x] Add bounded parse-cache and cancellation contracts.
+- [x] Extend `checkArchitecture` for language/application/presentation dependency and import rules.
 
-**Acceptance:** the module compiles and tests without Minecraft, Fabric, NeoForge, or Architectury
-imports.
+**Acceptance:** the module compiles and tests without Minecraft, Fabric, NeoForge, Architectury,
+application, presentation, common or `java.nio.file` imports. `checkArchitecture` passes.
 
 ## P7-02 — Build the parser framework
 
-- [ ] Define lexer/parser interfaces.
-- [ ] Define CST/AST node model with source ranges.
-- [ ] Define recoverable parse errors.
-- [ ] Define parse cache keyed by document version.
-- [ ] Define cancellation and stale-result behavior.
-- [ ] Add parser golden-test harness.
+- [x] Define parser interfaces and typed per-language syntax results.
+- [x] Define recoverable parse issues and maximum depth/input guards.
+- [x] Define a cache keyed by document version, content hash, language/resource type and profile.
+- [x] Define cancellation and stale-result behavior.
+- [x] Add malformed-input and range-invariant tests.
+- [x] Add a deterministic parser test corpus (JSON and mcfunction fixtures are inline test data).
 
 **Acceptance:** an incomplete document produces a recoverable parse result instead of throwing or
 blocking the editor.
 
 ## P7-03 — Implement MCFunction language structure
 
-- [ ] Lex comments, whitespace, strings, macros, and line boundaries.
-- [ ] Parse command lines and preserve exact ranges.
-- [ ] Add Brigadier adapter in the Minecraft-facing module.
-- [ ] Snapshot command dispatcher/context on the server thread.
-- [ ] Apply function permission-level context.
-- [ ] Map Brigadier parse/completion offsets to UTF-16 document offsets.
-- [ ] Add command fixtures for valid, invalid, and incomplete commands.
+- [x] Parse blank, comment, command, macro and dynamic lines with exact source ranges.
+- [x] Preserve LF, CRLF and isolated CR line boundaries.
+- [x] Add the Brigadier command-analysis application port and pure DTOs.
+- [x] Add the common Minecraft Brigadier adapter using the function-compilation permission context.
+- [x] Map Brigadier reader/node/argument ranges to relative and absolute UTF-16 ranges.
+- [x] Extract function calls, nested command-context function calls and function-tag references.
+- [x] Extract scoreboard objective declarations/references only from proven argument roles.
+- [x] Add valid, invalid, incomplete, macro, Unicode and repeated-argument fixtures.
+- [x] Both Loader cells compile the adapter.
+- [ ] Integrated-world Brigadier smoke test (requires launching a client/world; not performed here).
+- [ ] Live measurement of server-thread command batch tick cost (bounded to 128 lines/batch and
+  5,000 lines/document, but not measured in-game).
 
-**Acceptance:** parser errors and command completion point to the correct source ranges and do not
-access live server state from worker threads.
+**Acceptance:** parser errors point to correct source ranges and no live server state is accessed
+from a worker. The adapter compiles for both Loaders; runtime smoke verification is outstanding.
 
 ## P7-04 — Implement JSON CST
 
-- [ ] Parse object, array, key, string, number, boolean, null, and error nodes.
-- [ ] Preserve source ranges.
-- [ ] Recover from incomplete braces, strings, and commas.
-- [ ] Provide JSON path lookup.
-- [ ] Provide safe text edits for keys and values.
-- [ ] Add Unicode and malformed-input fixtures.
+- [x] Parse object, array, property/key, string, number, boolean, null, error and missing nodes.
+- [x] Preserve duplicate keys and source order.
+- [x] Recover from incomplete braces, strings, commas, colons and values.
+- [x] Provide RFC 6901 JSON path lookup and source-range mapping.
+- [x] Add Unicode, CJK/emoji, CRLF, duplicate-key and malformed-input fixtures.
+- [x] Add depth/input limits and deterministic output tests.
 
-**Acceptance:** JSON diagnostics can identify the relevant key/value range without reparsing through
-ad hoc string searches.
+**Acceptance:** JSON analysis can identify the relevant key/value range without ad hoc string
+searches.
 
 ## P7-05 — Add schema infrastructure
 
-- [ ] Define schema types: object, array, primitive, enum, reference, union, and constraints.
-- [ ] Define required/optional fields.
-- [ ] Define version availability.
-- [ ] Define documentation and examples.
-- [ ] Define resource-reference semantics.
-- [ ] Add schema fixture tests.
-- [ ] Record source and license provenance for imported data.
+- [x] Define object, array, primitive, enum, union, reference, any and constraint schema nodes.
+- [x] Define required/optional properties, array/string/number constraints and typed resource refs.
+- [x] Define version availability through the existing `MinecraftVersionProfile`.
+- [x] Define documentation, examples and provenance metadata.
+- [x] Add schema validation with conservative missing-required insertion points.
+- [x] Add schema fixture tests and duplicate-key/union behavior.
+- [x] Record authored-source and license provenance for the initial schemas.
 
-**Acceptance:** a schema can drive validation and completion from the same definition.
+**Acceptance:** one schema drives validation and exposes property/enum/reference metadata for P8;
+unknown resource types remain unsupported rather than permissive.
 
 ## P7-06 — Add initial 26.1.2 resource schemas
 
-Prioritize:
+Supported allowlist:
 
 1. `pack.mcmeta`
-2. Function tags.
-3. Functions and function references.
-4. Advancements.
-5. Recipes.
-6. Loot tables.
-7. Predicates.
-8. Item modifiers.
-9. Common registry-backed JSON types.
+2. Function tags
+3. Functions and function references (functions are `.mcfunction`; not a JSON schema)
+4. Advancements
+5. Recipes
+6. Loot tables
+7. Predicates
+8. Item modifiers
 
-Expand the list only with fixtures and a verified schema source.
+- [x] Verify the singular 26.1.2 resource-folder mapping in `VersionedResourceLayout`.
+- [x] Add `pack.mcmeta` structural schema without duplicating `PackScanner` runtime Codec behavior.
+- [x] Add function-tag schema with typed function/tag entries.
+- [x] Add advancement schema with typed parent and rewards references.
+- [x] Add recipe, loot-table, predicate and item-modifier schemas at the verified structural depth.
+- [x] Add the common `MinecraftCodecValidationAdapter` for advancement, recipe and loot table.
+- [x] Add positive/negative fixtures for every advertised type.
+- [x] Document open serializer/pool payloads and the no-fabricated-range Codec policy.
 
-**Acceptance:** every supported type has valid, invalid, and completion fixtures. Do not label
-unsupported JSON as fully schema-aware.
+**Acceptance:** every advertised type has fixtures and a verified structural source. Deeper payload
+semantics remain explicitly unsupported.
 
 ## P7-07 — Build the semantic model and project index
 
-- [ ] Define `SymbolId`, `SymbolKind`, `SymbolDeclaration`, `SymbolReference`.
-- [ ] Define `ResourceLocation` and typed resource references.
-- [ ] Index files and namespaces.
-- [ ] Index function declarations and calls.
-- [ ] Index function tags and tag references.
-- [ ] Index known JSON resource references.
-- [ ] Add scoreboard objective symbols where the command parser can prove them.
-- [ ] Model pack scope and enabled pack order.
-- [ ] Add incremental file invalidation.
-- [ ] Persisted indexes are optional; start in-memory and measure first.
+- [x] Define typed `ResourceId`, `SymbolId`, `SymbolKind`, `SymbolDeclaration`, `SymbolReference`
+  and
+  `ReferenceResolution`.
+- [x] Index packs, namespaces, files and path-derived resource identities.
+- [x] Index function declarations and Brigadier-proven function calls.
+- [x] Index function tags and tag entries/references.
+- [x] Index known JSON resource references from schema-declared paths.
+- [x] Add scoreboard objective symbols only for proven command roles.
+- [x] Model pack scope, duplicate declarations and optional runtime pack order.
+- [x] Implement file-level incremental replacement, removal and workspace invalidation.
+- [x] Test open-unsaved precedence, stale document/workspace rejection and rebuild equivalence.
+- [x] Keep the index in memory; no persisted disk index in P7.
 
-**Acceptance:** editing one file updates its index entries without rebuilding every workspace index.
+**Acceptance:** editing one file replaces only that contribution. Full rebuild and incremental
+updates produce equivalent snapshots. Pack identity and duplicates are preserved.
 
 ## P7-08 — Add runtime data snapshots
 
-- [ ] Define immutable registry snapshot DTOs.
-- [ ] Define command-tree snapshot DTOs.
-- [ ] Capture data on the server thread.
-- [ ] Include Minecraft version and snapshot generation.
-- [ ] Expose snapshots through application ports.
-- [ ] Add fake runtime providers for pure-JVM tests.
+- [x] Define immutable registry/tag, enabled-pack and command-tree snapshot DTOs.
+- [x] Define the `RuntimeLanguageDataPort` application boundary.
+- [x] Capture the declared registry allowlist on the integrated server thread.
+- [x] Include Minecraft version, data-pack format and snapshot generation.
+- [x] Capture selected data-pack IDs/order and root command metadata.
+- [x] Define invalidation on world/workspace shutdown.
+- [x] Add pure-JVM snapshot immutability/order tests and fake providers.
+- [ ] Integrated-world runtime capture smoke test (requires launching a client/world).
 
-**Acceptance:** language code consumes immutable data and has no direct reference to Minecraft
-runtime objects.
+**Acceptance:** language code consumes immutable data with no live Minecraft object references. The
+adapter compiles for both Loaders; runtime smoke verification is outstanding.
 
-## P7 exit gate
+## P7-09 — Application orchestration and incremental analysis lifecycle
 
-- Parser fixtures pass.
-- Semantic index is incremental.
-- Brigadier adapter works on both loaders.
-- Modern 26.1.2 metadata is handled.
-- No language module imports Minecraft APIs.
+- [x] Add `AnalyzeDocument`, `UpdateIndexedDocument`, `LanguageAnalysisCoordinator`,
+  `ScanProjectFiles` and `RefreshProjectIndex`.
+- [x] Give `WorkspaceHandle` a separate bounded analysis executor with explicit shutdown.
+- [x] Keep file I/O and language analysis on separate executors.
+- [x] Coalesce superseded requests per document and cancel obsolete work.
+- [x] Reject stale document/workspace/runtime results before publication.
+- [x] Merge open unsaved documents through presentation lifecycle events.
+- [x] Re-index disk content when a document closes.
+- [x] Marshal only immutable document snapshots/results to presentation.
+- [x] Test per-file failure isolation and bounded-executor rejection.
 
----
+**Acceptance:** no parser/index task blocks the client thread; stale results never update the
+current workspace; one failing file does not abort the full index.
+
+## P7-10 — Verification and phase exit
+
+- [x] `./gradlew test` passes (core, language, application, presentation, common).
+- [x] `./gradlew checkArchitecture` passes.
+- [x] `./gradlew :26.1.2-fabric:build` passes.
+- [x] `./gradlew :26.1.2-neoforge:build` passes.
+- [x] `./gradlew build` passes.
+- [x] `DESIGN.md`, `PLAN.md`, ADR-0008, ADR-0009, ADR-0015, `docs/REFERENCES.md` updated.
+- [ ] Launch both Loader clients and verify an integrated world.
+- [ ] Verify runtime registry/pack capture and Brigadier/Codec adapters in-game.
+- [ ] Verify representative `.mcfunction`, function tag, `pack.mcmeta` and supported JSON resources
+  with the real dispatcher.
+- [ ] Verify indexing with multiple packs and a read-only ZIP pack interactively.
+- [ ] Verify stale-result behavior under rapid edits and world changes interactively.
+- [ ] Record in-game performance observations (command batch tick cost, full index time).
+
+**Exit gate:** automated gates pass. The in-game checks above remain outstanding; P7 must not be
+reported as product-complete until they are performed.
+
+### P7 verification log (2026-12-09)
+
+| Command                            | Result                                     |
+|------------------------------------|--------------------------------------------|
+| `./gradlew test`                   | 343 tests, 0 failures, 0 errors, 0 skipped |
+| `./gradlew checkArchitecture`      | Passed                                     |
+| `./gradlew :26.1.2-fabric:build`   | Passed                                     |
+| `./gradlew :26.1.2-neoforge:build` | Passed                                     |
+| `./gradlew build`                  | Passed                                     |
+
+The graphical client was not launched. Consequently there is no integrated-world evidence for
+Brigadier parsing, runtime registry/pack capture, Codec validation, or in-game indexing performance.
+Those items are intentionally left unchecked above.
+
+## P7 handoff
+
+P8 can consume `DocumentAnalysis`, `ParseIssue`, `SchemaViolation`, `SchemaRegistry` and
+`IndexSnapshot.declarations`/`referencesByFile`. P9 can consume typed declarations/references,
+`ReferenceResolution`, `IndexSnapshot.namespaces`/`packs` and `ProjectIndex` updates. P7 does not
+ship completion UI, diagnostics UI, hover, Go to Definition, Find Usages or refactorings.
 
 # P8 — IntelliSense and Diagnostics
 

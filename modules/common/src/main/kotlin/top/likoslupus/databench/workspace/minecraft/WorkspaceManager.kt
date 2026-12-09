@@ -21,6 +21,7 @@ class WorkspaceHandle internal constructor(
     val root: Path,
     val backend: WorkspacePort,
     val executor: ExecutorService,
+    val analysisExecutor: ExecutorService,
 ) : AutoCloseable {
 
     @Volatile
@@ -35,6 +36,7 @@ class WorkspaceHandle internal constructor(
         closed = true
         backend.close()
         executor.shutdownNow()
+        analysisExecutor.shutdownNow()
     }
 
 }
@@ -84,24 +86,37 @@ class WorkspaceManager(
         return try {
             Files.createDirectories(available.root)
             val policy = PathPolicy(available.root)
-            val executor = Executors.newSingleThreadExecutor(WorkerThreadFactory())
+            val executor = Executors.newSingleThreadExecutor(WorkerThreadFactory("DataBench-Workspace-"))
+            val analysisExecutor = try {
+                AnalysisExecutors.create("DataBench-Language-")
+            } catch (exception: Exception) {
+                executor.shutdownNow()
+                throw exception
+            }
             val key = workspaceKey(available.root)
             val catalog = PackScanner(available.root, available.validator)
-            val backend = LocalWorkspaceBackend(
-                policy = policy,
-                catalog = catalog,
-                backupRoot = minecraft.gameDirectory.toPath()
-                        .resolve("databench")
-                        .resolve("backups"),
-                workspaceKey = key,
-                executor = executor,
-            )
+            val backend = try {
+                LocalWorkspaceBackend(
+                    policy = policy,
+                    catalog = catalog,
+                    backupRoot = minecraft.gameDirectory.toPath()
+                            .resolve("databench")
+                            .resolve("backups"),
+                    workspaceKey = key,
+                    executor = executor,
+                )
+            } catch (exception: Exception) {
+                executor.shutdownNow()
+                analysisExecutor.shutdownNow()
+                throw exception
+            }
             val handle = WorkspaceHandle(
                 id = UUID.randomUUID().toString(),
                 server = available.server,
                 root = available.root,
                 backend = backend,
                 executor = executor,
+                analysisExecutor = analysisExecutor,
             )
             active = handle
             WorkspaceOpenResult.Available(handle)
@@ -127,12 +142,14 @@ class WorkspaceManager(
         return digest.take(12).joinToString("") { "%02x".format(it) }
     }
 
-    private class WorkerThreadFactory : ThreadFactory {
+    private class WorkerThreadFactory(
+        private val prefix: String,
+    ) : ThreadFactory {
 
         private val counter = AtomicInteger(1)
 
         override fun newThread(runnable: Runnable): Thread =
-            Thread(runnable, "DataBench-Workspace-${counter.getAndIncrement()}").apply {
+            Thread(runnable, "$prefix${counter.getAndIncrement()}").apply {
                 isDaemon = true
                 priority = Thread.NORM_PRIORITY - 1
             }

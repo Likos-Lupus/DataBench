@@ -44,6 +44,7 @@ fun WorkbenchViewModel.createFile(
                                     ),
                                 )
                                 refreshAfterCreate(result.path)
+                                languageEvents?.projectFileChanged(result.path)
                                 null
                             }
 
@@ -132,6 +133,10 @@ fun WorkbenchViewModel.renameFile(
                                             }
                                         }
                                 refreshDirectory(result.target.parent())
+                                languageEvents?.projectFileRenamed(result.source, result.target)
+                                documents.values
+                                        .filter { it.path == result.target }
+                                        .forEach { notifyLanguage(it) }
                                 logOutput(
                                     "File",
                                     UiText(
@@ -190,6 +195,7 @@ fun WorkbenchViewModel.deleteFile(
                                         .map { it.documentId }
                                         .forEach(::removeDocument)
                                 refreshDirectory(path.parent())
+                                languageEvents?.projectFileRemoved(path)
                                 logOutput(
                                     "File",
                                     UiText("output.databench.file.deleted", path.toString()),

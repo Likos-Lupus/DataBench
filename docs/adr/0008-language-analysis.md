@@ -116,3 +116,25 @@ by the P6 lexers.
 P0-06 verifies the Brigadier Dispatcher, permission context, and completion. P0-07 verifies the
 Codec path with at least one valid and multiple invalid JSON examples. P4 uses golden fixtures to
 verify ranges and error recovery.
+
+## P7 Amendment — parser, schema and project index
+
+P7 implements the P0 strategy in `modules/language`:
+
+- `.mcfunction` files are parsed into source-preserving line/command/macro structures. Brigadier
+  remains the exclusive command-syntax authority; the pure module never reimplements the command
+  grammar.
+- JSON receives a custom tokenizer/CST with half-open UTF-16 ranges, duplicate-key preservation,
+  recovery and RFC 6901 path lookup. Gson remains a Minecraft-adapter representation, not the
+  editor's syntax model.
+- A typed, version-bound schema registry covers an explicit 26.1.2 allowlist: `pack.mcmeta`,
+  function tags, advancements, recipes, loot tables, predicates and item modifiers. Deeper
+  serializer payloads remain open until a verified source exists.
+- Semantic declarations and references are typed (`SymbolId`, `SymbolDeclaration`,
+  `SymbolReference`). The project index keeps compact per-file contributions, not CSTs.
+- Minecraft Codec validation stays in `common`; `DataResult` text errors are mapped without invented
+  field ranges. Brigadier and Codec adapters run on the integrated server thread.
+- The initial project index is in memory. No persistence or MCDoc compiler is introduced in P7.
+
+See ADR-0015 for the index, schema and runtime-snapshot decision, thread-safety evidence and
+current limits.

@@ -20,7 +20,24 @@ val uiFreeImports = platformNeutralImports + listOf(
     "top.likoslupus.databench.client",
     "top.likoslupus.databench.workspace",
     "top.likoslupus.databench.bootstrap",
+    "top.likoslupus.databench.minecraft",
+    "top.likoslupus.databench.settings",
     "java.nio.file",
+)
+
+val languageImports = uiFreeImports + listOf(
+    "top.likoslupus.databench.application",
+    "top.likoslupus.databench.presentation",
+    "top.likoslupus.databench.common",
+)
+
+val applicationImports = uiFreeImports + listOf(
+    "top.likoslupus.databench.presentation",
+    "top.likoslupus.databench.common",
+)
+
+val presentationImports = uiFreeImports + listOf(
+    "top.likoslupus.databench.common",
 )
 
 val infrastructureImports = listOf(
@@ -35,9 +52,9 @@ tasks.register<ArchitectureCheckTask>("checkArchitecture") {
     importRules.set(
         mapOf(
             "modules/core/src" to platformNeutralImports,
-            "modules/language/src" to platformNeutralImports,
-            "modules/application/src" to uiFreeImports,
-            "modules/presentation/src" to uiFreeImports,
+            "modules/language/src" to languageImports,
+            "modules/application/src" to applicationImports,
+            "modules/presentation/src" to presentationImports,
             "modules/common/src" to listOf("net.fabricmc", "net.neoforged"),
             "modules/common/src/main/kotlin/top/likoslupus/databench/client/screen" to infrastructureImports,
             "modules/common/src/main/kotlin/top/likoslupus/databench/client/widget" to infrastructureImports,

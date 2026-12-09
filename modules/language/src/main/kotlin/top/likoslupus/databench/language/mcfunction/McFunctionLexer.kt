@@ -24,20 +24,21 @@ class McFunctionLexer : LineLexer {
 
         if (line[first] == '#') {
             return buildList {
-                add(
-                    when {
-                        first > 0 -> span(
+                if (first > 0) {
+                    add(
+                        span(
                             lineStartOffset,
                             0, first,
                             TokenKind.DEFAULT
                         )
-
-                        else -> span(
-                            lineStartOffset,
-                            first, line.length,
-                            TokenKind.COMMENT
-                        )
-                    }
+                    )
+                }
+                add(
+                    span(
+                        lineStartOffset,
+                        first, line.length,
+                        TokenKind.COMMENT
+                    )
                 )
             }
         }

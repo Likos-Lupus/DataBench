@@ -31,6 +31,7 @@ and mark the old ADR as Superseded.
 | [0012](0012-application-and-presentation-layers.md)  | Application and Presentation Layers       | Accepted / P4  | Pure-JVM use cases and MVVM state; common is the adapter     |
 | [0013](0013-workbench-chrome-and-actions.md)         | Workbench Chrome, Tool Windows, Actions   | Accepted / P5  | Six-zone tool windows, action system, keymap, settings       |
 | [0014](0014-editor-document-view-and-rendering.md)   | Editor Document/View Ownership, Rendering | Accepted / P6  | Shared document undo, per-view state, language module        |
+| [0015](0015-language-engine-and-project-index.md)    | Language Engine, Schema and Project Index | Accepted / P7  | Typed parsers/semantics, in-memory index, runtime snapshots  |
 
 ## Decision Rules
 

@@ -14,6 +14,8 @@ import top.likoslupus.databench.presentation.editor.EditorViewModel
 import top.likoslupus.databench.presentation.keymap.KeyGesture
 import top.likoslupus.databench.presentation.keymap.KeymapConfig
 import top.likoslupus.databench.presentation.keymap.KeymapDefaults
+import top.likoslupus.databench.presentation.language.LanguageAnalysisEvents
+import top.likoslupus.databench.presentation.language.LanguageDocumentState
 import top.likoslupus.databench.presentation.search.SearchEverywhereModel
 import top.likoslupus.databench.presentation.search.SearchMode
 import top.likoslupus.databench.presentation.search.SearchResult
@@ -99,6 +101,8 @@ class WorkbenchViewModel(
     var state: WorkbenchUiState = buildState()
         private set
 
+    var languageEvents: LanguageAnalysisEvents? = null
+
     val activeEditor: EditorViewModel?
         get() = activeDocument()?.sessions?.get(activeGroup)
 
@@ -116,6 +120,31 @@ class WorkbenchViewModel(
 
     fun editorFor(documentId: DocumentId, group: EditorGroupId): EditorViewModel? =
         documents[documentId]?.sessions?.get(group)
+
+    fun documentVersion(documentId: DocumentId): Long? =
+        documents[documentId]?.session?.documentVersion
+
+    internal fun notifyLanguage(document: OpenDocumentState) {
+        languageEvents?.documentChanged(
+            LanguageDocumentState(
+                documentId = document.documentId,
+                path = document.path,
+                version = document.session.documentVersion,
+                text = document.session.text,
+            )
+        )
+    }
+
+    internal fun notifyLanguage(view: EditorViewModel) {
+        languageEvents?.documentChanged(
+            LanguageDocumentState(
+                documentId = view.documentId,
+                path = view.path,
+                version = view.documentVersion,
+                text = view.text,
+            )
+        )
+    }
 
     fun activeEditorFor(group: EditorGroupId): EditorViewModel? =
         groups.getValue(group).activeId?.let(documents::get)?.sessions?.get(group)
@@ -297,6 +326,7 @@ class WorkbenchViewModel(
             is WorkbenchIntent.ApplyEditorIntent -> {
                 activeEditor?.apply(intent.intent)
                 publish()
+                activeEditor?.let { notifyLanguage(it) }
             }
 
             is WorkbenchIntent.UpdateEditorSettings -> {
@@ -341,6 +371,7 @@ class WorkbenchViewModel(
     fun invalidate() {
         if (invalidated) return
         invalidated = true
+        languageEvents?.workspaceInvalidated()
         workspaceState = WorkspaceUiState.Invalidated
         documents.values.forEach { document ->
             document.readOnly = true

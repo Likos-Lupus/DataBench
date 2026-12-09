@@ -5,6 +5,8 @@ import top.likoslupus.databench.application.usecase.*
 import top.likoslupus.databench.client.input.MinecraftClipboard
 import top.likoslupus.databench.client.screen.DataBenchScreen
 import top.likoslupus.databench.client.screen.WorkspaceUnavailableScreen
+import top.likoslupus.databench.minecraft.language.MinecraftLanguageDocumentEvents
+import top.likoslupus.databench.minecraft.language.MinecraftLanguageSession
 import top.likoslupus.databench.presentation.state.WorkspaceUiState
 import top.likoslupus.databench.presentation.workbench.WorkbenchIntent
 import top.likoslupus.databench.presentation.workbench.WorkbenchUseCases
@@ -21,6 +23,7 @@ object DataBenchBootstrap {
     private var manager: WorkspaceManager? = null
     private var handle: WorkspaceHandle? = null
     private var viewModel: WorkbenchViewModel? = null
+    private var languageSession: MinecraftLanguageSession? = null
     private var generation: Long = 0L
 
     fun initialize() {
@@ -35,6 +38,8 @@ object DataBenchBootstrap {
         if (workspace is WorkspaceUiState.Invalidated) return
         val workspaceHandle = handle ?: return
         if (!workspaceHandle.isValid() || !workspaceHandle.server.isRunning) {
+            languageSession?.close()
+            languageSession = null
             current.invalidate()
             manager?.invalidate()
             handle = null
@@ -47,6 +52,10 @@ object DataBenchBootstrap {
 
         when (val result = workspaceManager.open()) {
             is WorkspaceOpenResult.Available -> {
+                if (handle !== result.handle) {
+                    languageSession?.close()
+                    languageSession = null
+                }
                 val current = viewModel
                 val session = if (
                     current != null &&
@@ -82,6 +91,8 @@ object DataBenchBootstrap {
     }
 
     fun onWorldJoined() {
+        languageSession?.close()
+        languageSession = null
         viewModel?.invalidate()
         viewModel = null
         handle = null
@@ -89,6 +100,8 @@ object DataBenchBootstrap {
     }
 
     fun onWorldLeft() {
+        languageSession?.close()
+        languageSession = null
         viewModel?.invalidate()
         viewModel = null
         handle = null
@@ -96,6 +109,8 @@ object DataBenchBootstrap {
     }
 
     fun shutdown() {
+        languageSession?.close()
+        languageSession = null
         viewModel?.invalidate()
         viewModel = null
         handle = null
@@ -128,7 +143,7 @@ object DataBenchBootstrap {
                     .resolve("settings.json"),
             workspaceHandle.executor,
         )
-        return WorkbenchViewModel(
+        val model = WorkbenchViewModel(
             generation = ++generation,
             clientExecutor = { runnable -> minecraft.execute(runnable) },
             clipboard = MinecraftClipboard(minecraft),
@@ -136,6 +151,23 @@ object DataBenchBootstrap {
             initialSettings = settingsStore.load(),
             settingsStore = settingsStore,
         )
+        languageSession?.close()
+        languageSession = MinecraftLanguageSession.create(
+            handle = workspaceHandle,
+            workspaceGeneration = model.generation,
+            documentVersionProvider = { documentId ->
+                model.documentVersion(documentId)
+            },
+        ).also { session ->
+            model.languageEvents = MinecraftLanguageDocumentEvents(session)
+            session.start().whenComplete { result, error ->
+                println(
+                    "DATABENCH_LANGUAGE_INDEX result=${result ?: "failed"} " +
+                            "error=${error?.message ?: "none"}"
+                )
+            }
+        }
+        return model
     }
 
 }
