@@ -18,7 +18,10 @@ internal fun WorkbenchViewModel.buildState(): WorkbenchUiState {
     val activeView = active?.sessions?.get(activeGroup)
     val status = buildStatus(active, activeView)
     val dataPack = buildDataPack(active)
-    val toolWindows = ToolWindowId.entries.map { id ->
+    val problemState = intelligence.inspections.state()
+    val layout =
+        if (ActionIds.CONSOLE in actionStates) this.layout else this.layout.withoutConsole()
+    val toolWindows = ToolWindowId.entries.filter { it.actionId in actionStates }.map { id ->
         val zone = layout.zoneOf(id)
         val zoneLayout = zone?.let(layout::zone)
         ToolWindowUiState(
@@ -29,7 +32,7 @@ internal fun WorkbenchViewModel.buildState(): WorkbenchUiState {
             pinned = zoneLayout?.pinned ?: true,
             maximized = zoneLayout?.maximized == true && zoneLayout.open == id,
             badge = when (id) {
-                ToolWindowId.PROBLEMS -> problems.count { it.severity == ProblemSeverity.ERROR }
+                ToolWindowId.PROBLEMS -> problemState.errorCount
                         .takeIf { it > 0 }
 
                 else -> null
@@ -95,9 +98,16 @@ internal fun WorkbenchViewModel.buildState(): WorkbenchUiState {
         editor = editorSettings,
         uiScale = uiScale,
         dataPack = dataPack,
-        problems = ProblemsUiState(problems.toList(), selectedProblemId),
-        output = outputState,
+        problems = problemState,
+        notifications = notifications,
+        showNotifications = settings.showNotifications,
         run = RunUiState(
+            summary = runtime.summary,
+            lastValidation = runtime.lastValidation,
+            lastReload = runtime.lastReload,
+            running = runtime.running,
+            output = runtime.output,
+            packs = runtime.snapshot?.packs.orEmpty(),
             actions = listOfNotNull(
                 actionStates[ActionIds.DATAPACK_VALIDATE],
                 actionStates[ActionIds.DATAPACK_RELOAD],
@@ -106,6 +116,7 @@ internal fun WorkbenchViewModel.buildState(): WorkbenchUiState {
         ),
         search = searchState,
         searchResults = searchResultsState,
+        structure = structure,
         status = status,
         recentFiles = recentPaths.map(::RecentFileUiState),
         notification = notificationState,
@@ -116,7 +127,10 @@ internal fun WorkbenchViewModel.buildState(): WorkbenchUiState {
 
 internal fun WorkbenchViewModel.buildActionStates(): Map<ActionId, ActionUiState> {
     val context = currentContext()
-    return ActionRegistry.all.associate { action ->
+    val contributions = plugins.actions
+    val actions = ActionRegistry.all.filter { plugins.contains(it.id) } +
+            contributions.values.map { it.action }.filter { ActionRegistry.get(it.id) == null }
+    return actions.associate { action ->
         action.id to ActionUiState(
             action = action,
             shortcut = keymap.bindingFor(action.id)?.displayName,
@@ -165,14 +179,21 @@ internal fun WorkbenchViewModel.buildStatus(
         lineEndings = lineEndings,
         readOnly = active?.readOnly ?: true,
         dirty = active?.let(::isDirty) ?: false,
-        server = if (workspaceState is WorkspaceUiState.Invalidated) "Disconnected" else "Integrated",
-        indexing = UiText("status.databench.indexing.unavailable"),
+        server = if (workspaceState is WorkspaceUiState.Invalidated) "Disconnected" else serverName,
+        indexing = intelligence.index?.let { snapshot ->
+            UiText(
+                "status.databench.indexing.${snapshot.status.name.lowercase()}",
+                snapshot.files.size.toString()
+            )
+        } ?: UiText("status.databench.indexing.unavailable"),
         busy = busy,
     )
 }
 
-internal fun WorkbenchViewModel.buildDataPack(active: WorkbenchViewModel.OpenDocumentState?): DataPackUiState? {
-    val path = tree.selectedPath
+internal fun WorkbenchViewModel.buildDataPack(
+    active: WorkbenchViewModel.OpenDocumentState?,
+): DataPackUiState? {
+    val path = actionPath()
         ?: active?.path
         ?: return null
     val root = tree.entry(WorkspacePath.packRoot(path.packId))
@@ -186,6 +207,8 @@ internal fun WorkbenchViewModel.buildDataPack(active: WorkbenchViewModel.OpenDoc
         supportedFormats = root.supportedFormats,
         compatible = root.compatible,
         metadataError = root.metadataError,
-        enabled = root.enabled,
+        enabled = runtime.snapshot?.packs?.firstOrNull {
+            it.workspacePackId == path.packId.value
+        }?.enabled ?: root.enabled,
     )
 }

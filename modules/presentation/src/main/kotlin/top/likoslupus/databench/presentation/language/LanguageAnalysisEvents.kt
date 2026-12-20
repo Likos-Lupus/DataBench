@@ -35,6 +35,8 @@ interface LanguageAnalysisEvents {
         target: WorkspacePath,
     )
 
+    fun runtimeChanged() {}
+
     fun workspaceInvalidated()
 
 }

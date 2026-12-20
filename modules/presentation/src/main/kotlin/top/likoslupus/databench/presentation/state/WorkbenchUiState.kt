@@ -1,7 +1,9 @@
 package top.likoslupus.databench.presentation.state
 
+import top.likoslupus.databench.application.runtime.RuntimePack
 import top.likoslupus.databench.core.document.DocumentId
 import top.likoslupus.databench.core.document.TextRange
+import top.likoslupus.databench.core.workspace.MinecraftVersionProfile
 import top.likoslupus.databench.core.workspace.TreeRow
 import top.likoslupus.databench.core.workspace.model.PackFormatRange
 import top.likoslupus.databench.core.workspace.model.PackKind
@@ -88,22 +90,34 @@ data class ProblemUiState(
     val path: WorkspacePath? = null,
     val range: TextRange? = null,
     val source: String = "Workspace",
+    val line: Int? = null,
+    val column: Int? = null,
+    val contentHash: Long? = null,
 )
 
 data class ProblemsUiState(
     val items: List<ProblemUiState> = emptyList(),
     val selectedId: Long? = null,
+    val tab: ProblemsTab = ProblemsTab.FILE,
+    val filePath: WorkspacePath? = null,
+    val fileCount: Int = 0,
+    val projectCount: Int = 0,
+    val collapsed: Set<WorkspacePath> = emptySet(),
+    val analyzingFile: Boolean = false,
+    val inspection: InspectionProgress = InspectionProgress(),
 ) {
 
-    val errorCount: Int
-        get() = items.count { it.severity == ProblemSeverity.ERROR }
+    val errorCount = if (tab == ProblemsTab.PROJECT_ERRORS) items.size else items.count {
+        it.severity == ProblemSeverity.ERROR
+    }
 
-    val warningCount: Int
-        get() = items.count { it.severity == ProblemSeverity.WARNING }
+    val warningCount = if (tab == ProblemsTab.PROJECT_ERRORS) 0 else items.count {
+        it.severity == ProblemSeverity.WARNING
+    }
 
 }
 
-data class OutputEntryUiState(
+data class NotificationEntry(
     val id: Long,
     val timestampMillis: Long,
     val severity: MessageSeverity,
@@ -112,12 +126,16 @@ data class OutputEntryUiState(
     val detail: String? = null,
 )
 
-data class OutputUiState(
-    val entries: List<OutputEntryUiState> = emptyList(),
+data class NotificationsUiState(
+    val unread: Int = 0,
+    val entries: List<NotificationEntry> = emptyList(),
 ) {
 
-    fun appended(entry: OutputEntryUiState): OutputUiState =
-        copy(entries = (entries + entry).takeLast(MAX_ENTRIES))
+    fun appended(entry: NotificationEntry, unread: Boolean = true): NotificationsUiState =
+        copy(
+            entries = (entries + entry).takeLast(MAX_ENTRIES),
+            unread = (this.unread + if (unread) 1 else 0).coerceAtMost(MAX_ENTRIES),
+        )
 
     companion object {
 
@@ -127,10 +145,20 @@ data class OutputUiState(
 
 }
 
+data class RuntimeSummaryUiState(
+    val success: Boolean,
+    val label: UiText,
+    val detail: UiText? = null,
+)
+
 data class RunUiState(
     val actions: List<ActionUiState> = emptyList(),
     val summary: UiText? = null,
+    val output: List<String> = emptyList(),
+    val packs: List<RuntimePack> = emptyList(),
     val running: Boolean = false,
+    val lastValidation: RuntimeSummaryUiState? = null,
+    val lastReload: RuntimeSummaryUiState? = null,
 )
 
 data class SearchUiState(
@@ -159,7 +187,7 @@ data class StatusBarUiState(
     val lineEndings: String = "LF",
     val readOnly: Boolean = false,
     val dirty: Boolean = false,
-    val profile: String = "26.1.2",
+    val profile: String = MinecraftVersionProfile.current.minecraftVersion,
     val server: String = "Integrated",
     val indexing: UiText = UiText("status.databench.indexing.unavailable"),
     val busy: Boolean = false,
@@ -205,12 +233,14 @@ data class WorkbenchUiState(
     val uiScale: Float = 0.5f,
     val dataPack: DataPackUiState? = null,
     val problems: ProblemsUiState = ProblemsUiState(),
-    val output: OutputUiState = OutputUiState(),
+    val notifications: NotificationsUiState = NotificationsUiState(),
     val run: RunUiState = RunUiState(),
     val search: SearchUiState = SearchUiState(),
+    val structure: List<SearchResult> = emptyList(),
     val searchResults: SearchResultsUiState = SearchResultsUiState(),
     val status: StatusBarUiState = StatusBarUiState(),
     val recentFiles: List<RecentFileUiState> = emptyList(),
+    val showNotifications: Boolean = true,
     val notification: ToastUiState? = null,
     val busy: Boolean = false,
     val revision: Long = 0L,

@@ -55,12 +55,12 @@ enum class ToolWindowId(
         "toolwindow.databench.run",
         ActionIcon.RUN,
     ),
-    OUTPUT(
-        "output",
+    CONSOLE(
+        "console",
         ToolWindowAnchor.BOTTOM,
-        ActionIds.TOOLWINDOW_OUTPUT,
-        "toolwindow.databench.output",
-        ActionIcon.OUTPUT,
+        ActionIds.CONSOLE,
+        "action.databench.console",
+        ActionIcon.CONSOLE,
     ),
     SEARCH_RESULTS(
         "searchResults",

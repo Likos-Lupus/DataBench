@@ -64,7 +64,12 @@ object ToolWindowManager {
         zone: ToolWindowZone,
         fraction: Double,
     ): ToolWindowLayoutState =
-        state.withZone(zone, state.zone(zone).copy(fraction = fraction, maximized = false))
+        ToolWindowZone.entries.filter { it.anchor == zone.anchor }.fold(state) { result, sibling ->
+            result.withZone(
+                sibling,
+                result.zone(sibling).copy(fraction = fraction, maximized = false)
+            )
+        }
 
     fun setSplitFraction(
         state: ToolWindowLayoutState,
@@ -135,8 +140,7 @@ object ToolWindowManager {
             ToolWindowId.STRUCTURE -> ToolWindowZone.LEFT_BOTTOM
             ToolWindowId.DATAPACK -> ToolWindowZone.RIGHT_TOP
             ToolWindowId.PROBLEMS -> ToolWindowZone.BOTTOM_LEFT
-            ToolWindowId.RUN -> ToolWindowZone.BOTTOM_LEFT
-            ToolWindowId.OUTPUT -> ToolWindowZone.BOTTOM_RIGHT
+            ToolWindowId.RUN, ToolWindowId.CONSOLE -> ToolWindowZone.BOTTOM_LEFT
             ToolWindowId.SEARCH_RESULTS -> ToolWindowZone.RIGHT_BOTTOM
         }
 

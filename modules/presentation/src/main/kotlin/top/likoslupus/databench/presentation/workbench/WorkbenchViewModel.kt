@@ -16,17 +16,19 @@ import top.likoslupus.databench.presentation.keymap.KeymapConfig
 import top.likoslupus.databench.presentation.keymap.KeymapDefaults
 import top.likoslupus.databench.presentation.language.LanguageAnalysisEvents
 import top.likoslupus.databench.presentation.language.LanguageDocumentState
+import top.likoslupus.databench.presentation.plugin.DataBenchPlugin
+import top.likoslupus.databench.presentation.plugin.PluginManager
 import top.likoslupus.databench.presentation.search.SearchEverywhereModel
 import top.likoslupus.databench.presentation.search.SearchMode
 import top.likoslupus.databench.presentation.search.SearchResult
+import top.likoslupus.databench.presentation.search.SearchResultKind
 import top.likoslupus.databench.presentation.settings.EditorSettings
 import top.likoslupus.databench.presentation.settings.WorkbenchSettings
 import top.likoslupus.databench.presentation.settings.WorkbenchSettingsStore
 import top.likoslupus.databench.presentation.state.*
 import java.util.*
-import java.util.concurrent.CompletionException
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executor
+import java.util.concurrent.*
+import kotlin.math.round
 
 class WorkbenchViewModel(
     val generation: Long,
@@ -36,6 +38,10 @@ class WorkbenchViewModel(
     initialSettings: WorkbenchSettings = WorkbenchSettings(),
     internal val settingsStore: WorkbenchSettingsStore? = null,
     val workspaceName: String = "Workspace",
+    val serverName: String = "Integrated",
+    internal val canWrite: Boolean = true,
+    internal val recovery: DocumentRecovery? = null,
+    installedPlugins: List<DataBenchPlugin> = emptyList(),
 ) : ActionDispatcher {
 
     internal class OpenDocumentState(
@@ -45,6 +51,10 @@ class WorkbenchViewModel(
         var pinned: Boolean = false,
         val session: EditorDocumentSession,
     ) {
+
+        var checkpoint: RecoveryCheckpoint? = null
+        var reviewed = false
+        var recoveryFailed = false
 
         val documentId: DocumentId
             get() = session.documentId
@@ -64,6 +74,7 @@ class WorkbenchViewModel(
     )
 
     internal val tree = ProjectTreeModel()
+    internal val treeExpansion = ProjectTreeExpansion(this)
     internal val documents = LinkedHashMap<DocumentId, OpenDocumentState>()
     internal val groups =
         linkedMapOf(
@@ -75,7 +86,7 @@ class WorkbenchViewModel(
     internal val problems = ArrayList<ProblemUiState>()
     internal val recentPaths = ArrayList<WorkspacePath>()
     internal var settings: WorkbenchSettings = initialSettings.normalized()
-    internal var layout: ToolWindowLayoutState = settings.layout
+    internal var layout: ToolWindowLayoutState = settings.layout.withConsole()
     internal var editorSettings: EditorSettings = settings.editor
     internal var uiScale: Float = settings.uiScale
     internal var keymap: KeymapConfig = settings.keymap
@@ -84,19 +95,40 @@ class WorkbenchViewModel(
     internal var activeGroup: EditorGroupId = EditorGroupId.PRIMARY
     internal var workspaceState: WorkspaceUiState = WorkspaceUiState.Loading
     internal var projectFilter: String = ""
+    internal var projectFocused = false
+    internal val opening = mutableMapOf<WorkspacePath, OpenRequest>()
+    internal var navigationSequence = 0L
+
     internal var busy: Boolean = false
+        get() = field || opening.isNotEmpty()
+
     internal var treeScrollRow: Int = 0
     internal var invalidated: Boolean = false
     internal var revision: Long = 0L
     internal var lastDirty: MutableMap<DocumentId, Boolean> = HashMap()
     internal var nextProblemId: Long = 1L
-    internal var nextOutputId: Long = 1L
-    internal var selectedProblemId: Long? = null
-    internal var pendingProblem: ProblemUiState? = null
+    internal var nextNotificationId: Long = 1L
     internal var searchState: SearchUiState = SearchUiState()
     internal var notificationState: ToastUiState? = null
-    internal var outputState: OutputUiState = OutputUiState()
+    internal var notifications = NotificationsUiState()
+    val plugins = PluginManager(installedPlugins, settings.disabledPlugins) { id, error ->
+        System.getLogger("DataBench.Plugins")
+                .log(System.Logger.Level.WARNING, "Plugin $id failed", error)
+    }
+    val console = ConsoleSession()
     internal var searchResultsState: SearchResultsUiState = SearchResultsUiState()
+
+    val refactoring = WorkbenchRefactoring(this)
+    val runtime = WorkbenchRuntime(this)
+    val intelligence = WorkbenchIntelligence(this)
+    internal val languageVersions = ConcurrentHashMap<DocumentId, Long>()
+    internal var structure = emptyList<SearchResult>()
+    internal var navigation: NavigationQuery? = null
+    internal val navigationHistory = NavigationHistory()
+    internal val outline = OutlineState()
+    internal val locations = ArrayDeque<SearchResult>()
+    internal var selectionHistory: SelectionHistory? = null
+    internal val bookmarks = LinkedHashMap<Pair<WorkspacePath, Int>, SearchResult>()
 
     var state: WorkbenchUiState = buildState()
         private set
@@ -112,6 +144,16 @@ class WorkbenchViewModel(
         }
     }
 
+    internal fun actionPath(): WorkspacePath? =
+        if (projectFocused) tree.selectedPath else activeDocument()?.path ?: tree.selectedPath
+
+    fun focusProject() {
+        navigationSequence++
+        if (projectFocused) return
+        projectFocused = true
+        publish()
+    }
+
     fun selectedEntry(): FileEntry? =
         tree.selectedPath?.let(tree::entry)
 
@@ -122,9 +164,13 @@ class WorkbenchViewModel(
         documents[documentId]?.sessions?.get(group)
 
     fun documentVersion(documentId: DocumentId): Long? =
-        documents[documentId]?.session?.documentVersion
+        languageVersions[documentId]
 
     internal fun notifyLanguage(document: OpenDocumentState) {
+        val previous = languageVersions.put(document.documentId, document.session.documentVersion)
+        if (previous == null) intelligence.documentOpened(document.path, document.session.text)
+        else if (previous != document.session.documentVersion)
+            intelligence.documentChanged(document.path)
         languageEvents?.documentChanged(
             LanguageDocumentState(
                 documentId = document.documentId,
@@ -136,6 +182,9 @@ class WorkbenchViewModel(
     }
 
     internal fun notifyLanguage(view: EditorViewModel) {
+        val previous = languageVersions.put(view.documentId, view.documentVersion)
+        if (previous != null && previous != view.documentVersion)
+            intelligence.documentChanged(view.path)
         languageEvents?.documentChanged(
             LanguageDocumentState(
                 documentId = view.documentId,
@@ -167,6 +216,7 @@ class WorkbenchViewModel(
     }
 
     fun dispatch(intent: WorkbenchIntent) {
+        if (refactoring.applying && intent != WorkbenchIntent.WorkspaceInvalidated) return
         if (invalidated && !isAllowedWhenInvalidated(intent)) {
             emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(WorkspaceError.WorkspaceClosed())))
             return
@@ -179,6 +229,8 @@ class WorkbenchViewModel(
             }
 
             is WorkbenchIntent.SelectPath -> {
+                navigationSequence++
+                projectFocused = true
                 tree.select(intent.path)
                 publish()
             }
@@ -294,10 +346,7 @@ class WorkbenchViewModel(
             WorkbenchIntent.ExpandAll ->
                 expandAll()
 
-            WorkbenchIntent.CollapseAll -> {
-                tree.rows().mapNotNull { it.path }.forEach(tree::collapse)
-                publish()
-            }
+            WorkbenchIntent.CollapseAll -> collapseProject()
 
             is WorkbenchIntent.PinDocument ->
                 togglePin(intent.documentId)
@@ -325,8 +374,9 @@ class WorkbenchViewModel(
 
             is WorkbenchIntent.ApplyEditorIntent -> {
                 activeEditor?.apply(intent.intent)
-                publish()
+                activeDocument()?.let { checkpoint(it) }
                 activeEditor?.let { notifyLanguage(it) }
+                publish()
             }
 
             is WorkbenchIntent.UpdateEditorSettings -> {
@@ -337,10 +387,13 @@ class WorkbenchViewModel(
             }
 
             is WorkbenchIntent.SetUiScale -> {
-                uiScale = intent.scale.coerceIn(
+                if (!intent.scale.isFinite()) return
+                val next = intent.scale.coerceIn(
                     WorkbenchSettings.MIN_UI_SCALE,
                     WorkbenchSettings.MAX_UI_SCALE,
                 )
+                if (next == uiScale) return
+                uiScale = next
                 persistSettings()
                 publish()
             }
@@ -359,6 +412,11 @@ class WorkbenchViewModel(
     fun syncEditorState() {
         var changed = false
         documents.values.forEach { document ->
+            checkpoint(document)
+            if (languageVersions[document.documentId] != document.session.documentVersion) {
+                notifyLanguage(document)
+                changed = true
+            }
             val dirty = document.session.isDirty
             if (lastDirty[document.documentId] != dirty) {
                 lastDirty[document.documentId] = dirty
@@ -370,7 +428,20 @@ class WorkbenchViewModel(
 
     fun invalidate() {
         if (invalidated) return
+        documents.values.forEach { document ->
+            if (document.recoveryFailed) document.checkpoint = null
+            checkpoint(document)
+        }
+        recovery?.close()
         invalidated = true
+        outline.clear()
+        structure = emptyList()
+        treeExpansion.cancel()
+        refactoring.cancel()
+        plugins.close()
+        console.clear()
+        intelligence.invalidate()
+        languageVersions.clear()
         languageEvents?.workspaceInvalidated()
         workspaceState = WorkspaceUiState.Invalidated
         documents.values.forEach { document ->
@@ -389,13 +460,20 @@ class WorkbenchViewModel(
 
     fun focusEditor(group: EditorGroupId) {
         if (group == EditorGroupId.SECONDARY && !editorSplitEnabled) return
+        navigationSequence++
+        val next = ToolWindowManager.autoHideUnpinned(layout, null)
+        if (activeGroup == group && !projectFocused && layout == next) return
         activeGroup = group
-        layout = ToolWindowManager.autoHideUnpinned(layout, null)
-        persistSettings()
+        projectFocused = false
+        if (next != layout) {
+            layout = next
+            persistSettings()
+        }
         publish()
     }
 
     fun refreshStatus() {
+        rememberLocation()
         publish()
     }
 
@@ -456,12 +534,25 @@ class WorkbenchViewModel(
         )
     }
 
-    fun search(query: String, mode: SearchMode): List<SearchResult> {
+    fun search(
+        query: String,
+        mode: SearchMode,
+        translate: ((UiText) -> String)? = null,
+    ): List<SearchResult> {
         val actions = state.actionStates.values.toList()
         val files = tree.rows()
                 .mapNotNull { it.path }
                 .filter { path -> tree.entry(path)?.isDirectory == false }
-        return SearchEverywhereModel.search(query, mode, actions, files, recentPaths.toList())
+        return SearchEverywhereModel.search(
+            query,
+            mode,
+            actions,
+            (files + intelligence.index?.files?.keys.orEmpty()).distinct(),
+            recentPaths.toList(),
+            intelligence.index,
+            intelligence.runtime,
+            translate,
+        )
     }
 
     fun executeSearchResult(result: SearchResult) {
@@ -469,12 +560,25 @@ class WorkbenchViewModel(
             performAction(it)
             return
         }
-        result.path?.let(::openFile)
+        result.path?.let { path ->
+            if (invalidated || refactoring.applying) return
+            openFile(path, EditorLocation(path, activeGroup, result))
+        }
+        if (result.path == null && result.kind == SearchResultKind.REGISTRY) {
+            clipboard.write(result.title)
+            emit(
+                WorkbenchEffect.ShowMessage(
+                    UiMessage(
+                        UiText("message.databench.copy.resourceId", result.title)
+                    )
+                )
+            )
+        }
     }
 
     fun actionForGesture(gesture: KeyGesture): ActionId? {
-        val actions = KeymapDefaults.bindings.keys + keymap.overrides.keys
-        return actions.firstOrNull { keymap.bindingFor(it) == gesture }
+        val actions = keymap.overrides.keys + KeymapDefaults.bindings.keys
+        return actions.firstOrNull { it in state.actionStates && keymap.bindingFor(it) == gesture }
     }
 
     fun setKeymapBinding(
@@ -504,11 +608,53 @@ class WorkbenchViewModel(
         publish()
     }
 
+    fun configurePlugins(disabled: Set<String>) {
+        if (invalidated || disabled == plugins.disabled) return
+        plugins.configure(disabled)
+        settings = settings.copy(disabledPlugins = plugins.disabled)
+        if (!plugins.contains(ActionIds.CONSOLE)) {
+            layout = ToolWindowManager.hide(layout, ToolWindowId.CONSOLE)
+            console.clear()
+        }
+        val query = navigation
+        if (query != null && (query.hierarchy && !plugins.contains(ActionIds.CALL_HIERARCHY) ||
+                    query.symbol == null && !plugins.contains(ActionIds.FIND_TODOS))
+        ) {
+            query.ticket++
+            navigation = null
+            searchResultsState = SearchResultsUiState()
+            layout = ToolWindowManager.hide(layout, ToolWindowId.SEARCH_RESULTS)
+        }
+        intelligence.pluginsChanged()
+        persistSettings()
+        publish()
+    }
+
+    fun configureNotifications(enabled: Boolean) {
+        settings = settings.copy(showNotifications = enabled)
+        if (!enabled) notificationState = null
+        persistSettings()
+        publish()
+    }
+
+    fun clearNotifications() {
+        notifications = NotificationsUiState()
+        notificationState = null
+        publish()
+    }
+
+    fun markNotificationsRead() {
+        notifications = notifications.copy(unread = 0)
+        notificationState = null
+        publish()
+    }
+
     fun resetLayout() {
         updateLayout(ToolWindowLayoutState())
     }
 
     override fun performAction(actionId: ActionId) {
+        if (refactoring.applying) return
         val available = actionAvailability(actionId, currentContext())
         if (!available.enabled) {
             emit(
@@ -521,19 +667,34 @@ class WorkbenchViewModel(
             )
             return
         }
+        plugins.actions[actionId]?.let { extension ->
+            try {
+                extension.perform(this)
+            } catch (error: Exception) {
+                alert("message.databench.operation_error", error.message.orEmpty())
+            }
+            return
+        }
         when (actionId) {
+            ActionIds.NOTIFICATIONS -> {
+                markNotificationsRead()
+                emit(WorkbenchEffect.OpenNotifications)
+            }
+
             ActionIds.WORKSPACE_OPEN -> {
                 updateLayout(ToolWindowManager.show(layout, ToolWindowId.PROJECT))
             }
 
-            ActionIds.WORKSPACE_REFRESH ->
+            ActionIds.WORKSPACE_REFRESH -> {
+                intelligence.services?.refresh?.invoke()
                 refreshWorkspace()
+            }
 
             ActionIds.DATAPACK_NEW ->
                 emit(WorkbenchEffect.OpenNewDataPack)
 
             ActionIds.FILE_OPEN ->
-                selectedEntry()?.path?.let(::openFile)
+                selectedEntry()?.path?.let { openFile(it) }
 
             ActionIds.FILE_NEW -> {
                 val pack = writablePackId() ?: return
@@ -549,18 +710,34 @@ class WorkbenchViewModel(
             ActionIds.FILE_REVERT ->
                 activeDocument()?.let { revertDocument(it.documentId, false) }
 
-            ActionIds.FILE_RENAME ->
-                selectedEntry()?.path?.let {
-                    emit(WorkbenchEffect.OpenPathInput(PathInputMode.RENAME, it))
-                }
-
-            ActionIds.FILE_MOVE ->
-                selectedEntry()?.path?.let {
-                    emit(WorkbenchEffect.OpenPathInput(PathInputMode.MOVE, it))
-                }
-
-            ActionIds.FILE_DELETE ->
-                selectedEntry()?.path?.let(::requestDelete)
+            ActionIds.FILE_RENAME, ActionIds.FILE_MOVE, ActionIds.FILE_DELETE -> {
+                val path = actionPath() ?: return
+                if (refactoring.service != null && resourceId(path) != null) {
+                    refactoring.request(
+                        when (actionId) {
+                            ActionIds.FILE_MOVE -> ActionIds.MOVE_RESOURCE
+                            ActionIds.FILE_DELETE -> ActionIds.SAFE_DELETE
+                            else ->
+                                if (projectFocused) {
+                                    ActionIds.RENAME_RESOURCE
+                                } else {
+                                    ActionIds.FILE_RENAME
+                                }
+                        },
+                        path,
+                    )
+                } else if (actionId == ActionIds.FILE_DELETE) requestDelete(path)
+                else emit(
+                    WorkbenchEffect.OpenPathInput(
+                        if (actionId == ActionIds.FILE_RENAME) {
+                            PathInputMode.RENAME
+                        } else {
+                            PathInputMode.MOVE
+                        },
+                        path,
+                    )
+                )
+            }
 
             ActionIds.FILE_COPY_PATH ->
                 copyPath(false)
@@ -673,14 +850,60 @@ class WorkbenchViewModel(
             ActionIds.PROJECT_EXPAND_ALL ->
                 expandAll()
 
-            ActionIds.PROJECT_COLLAPSE_ALL -> {
-                tree.rows().mapNotNull { it.path }.forEach(tree::collapse)
-                publish()
+            ActionIds.PROJECT_COLLAPSE_ALL -> collapseProject()
+
+            ActionIds.SETTINGS_OPEN -> emit(WorkbenchEffect.OpenSettings)
+            ActionIds.KEYMAP_OPEN -> emit(WorkbenchEffect.OpenKeymap)
+            ActionIds.EDITOR_COMPLETE -> intelligence.complete(false)
+            ActionIds.EDITOR_SMART_COMPLETE -> intelligence.complete(true)
+            ActionIds.DOCUMENTATION -> activeEditor?.let {
+                intelligence.showDocumentation(it.controller.selection.caret, explicit = true)
             }
 
-            ActionIds.SETTINGS_OPEN,
-            ActionIds.KEYMAP_OPEN ->
-                emit(WorkbenchEffect.OpenSettings)
+            ActionIds.NAVIGATION_GO_TO_DEFINITION,
+            ActionIds.NAVIGATION_SHOW_USAGES,
+            ActionIds.NAVIGATION_FIND_USAGES -> navigateSymbol(actionId)
+
+            ActionIds.GO_TO_SYMBOL -> emit(WorkbenchEffect.OpenSearch(SearchMode.SYMBOLS))
+            ActionIds.EXTEND_SELECTION -> expandSelection()
+            ActionIds.SHRINK_SELECTION -> shrinkSelection()
+            ActionIds.SURROUND -> surroundCommand()
+            ActionIds.PREVIOUS_TAB -> cycleTab(-1)
+            ActionIds.NEXT_TAB -> cycleTab(1)
+            ActionIds.RECENT_LOCATIONS -> showResults(locations.toList())
+            ActionIds.NAVIGATION_BACK -> traverseHistory(HistoryDirection.BACK)
+            ActionIds.NAVIGATION_FORWARD -> traverseHistory(HistoryDirection.FORWARD)
+            ActionIds.RESOURCE_PREVIEW -> previewResource()
+            ActionIds.BOOKMARK -> toggleBookmark()
+            ActionIds.BOOKMARKS -> showResults(bookmarks.values.toList())
+            ActionIds.EDITOR_REFORMAT -> formatEditor()
+            ActionIds.EDITOR_CONTEXT_ACTIONS -> contextActions()
+            ActionIds.COPY_RESOURCE -> actionPath()?.let { refactoring.request(actionId, it) }
+            ActionIds.REFACTOR_THIS -> emit(WorkbenchEffect.ShowRefactorings)
+            ActionIds.DATAPACK_VALIDATE,
+            ActionIds.DATAPACK_RELOAD,
+            ActionIds.DATAPACK_RUN_FUNCTION ->
+                runtime.request(actionId)
+
+            ActionIds.RENAME_RESOURCE,
+            ActionIds.MOVE_RESOURCE,
+            ActionIds.SAFE_DELETE,
+            ActionIds.INLINE_FUNCTION,
+            ActionIds.RENAME_MACRO,
+            ActionIds.RENAME_NAMESPACE,
+            ActionIds.RENAME_OBJECTIVE,
+            ActionIds.EXTRACT_FUNCTION ->
+                activeDocument()?.let { refactoring.request(actionId, it.path) }
+
+            ActionIds.ZOOM_IN, ActionIds.ZOOM_OUT, ActionIds.ZOOM_RESET -> {
+                val step = when (actionId) {
+                    ActionIds.ZOOM_IN -> 1
+                    ActionIds.ZOOM_OUT -> -1
+                    else -> 0
+                }
+                val scale = if (step == 0) 1f else (round(uiScale * 10) + step) / 10
+                dispatch(WorkbenchIntent.SetUiScale(scale))
+            }
 
             ActionIds.VIEW_RESET_LAYOUT -> {
                 resetLayout()
@@ -736,7 +959,7 @@ class WorkbenchViewModel(
     }
 
     private fun copyPath(resourceId: Boolean) {
-        val path = selectedEntry()?.path ?: activeDocument()?.path ?: return
+        val path = actionPath() ?: return
         val text = if (resourceId) resourceId(path) ?: return else path.toString()
         clipboard.write(text)
         emit(
@@ -753,7 +976,7 @@ class WorkbenchViewModel(
         )
     }
 
-    private fun updateLayout(next: ToolWindowLayoutState) {
+    internal fun updateLayout(next: ToolWindowLayoutState) {
         layout = next.normalized()
         persistSettings()
         publish()
@@ -769,7 +992,11 @@ class WorkbenchViewModel(
             recentFiles = recentPaths.map { it.toString() },
             uiScale = uiScale,
         ).normalized()
-        settingsStore?.save(settings)
+        try {
+            settingsStore?.save(settings)
+        } catch (_: RejectedExecutionException) {
+            if (!invalidated) alert("message.databench.busy")
+        }
     }
 
     internal fun publish() {

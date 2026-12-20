@@ -14,20 +14,39 @@ class ToolWindowManagerTest {
     }
 
     @Test
-    fun showingWindowOpensItsZone() {
-        val state = ToolWindowManager.show(ToolWindowLayoutState(), ToolWindowId.OUTPUT)
+    fun existingLayoutsGainAConsoleWithoutDisplacingTheOpenWindowOrLosingCustomPlacement() {
+        val bottom = ToolWindowZone.BOTTOM_LEFT
+        val custom = ZoneLayout(
+            listOf(ToolWindowId.RUN, ToolWindowId.PROBLEMS),
+            ToolWindowId.RUN,
+            fraction = 0.47,
+        )
+        val legacy = ToolWindowLayoutState().withZone(bottom, custom)
+        val upgraded = legacy.withConsole()
+        assertEquals(
+            custom.copy(windows = custom.windows + ToolWindowId.CONSOLE),
+            upgraded.zone(bottom)
+        )
+        val moved =
+            ToolWindowManager.moveTo(upgraded, ToolWindowId.CONSOLE, ToolWindowZone.RIGHT_BOTTOM)
+        assertEquals(moved, moved.withConsole())
+    }
 
-        assertEquals(ToolWindowId.OUTPUT, state.zone(ToolWindowZone.BOTTOM_RIGHT).open)
-        assertTrue(state.isVisible(ToolWindowId.OUTPUT))
+    @Test
+    fun showingWindowOpensItsZone() {
+        val state = ToolWindowManager.show(ToolWindowLayoutState(), ToolWindowId.RUN)
+
+        assertEquals(ToolWindowId.RUN, state.zone(ToolWindowZone.BOTTOM_LEFT).open)
+        assertTrue(state.isVisible(ToolWindowId.RUN))
     }
 
     @Test
     fun hidingWindowClosesZoneAndKeepsMembership() {
-        val shown = ToolWindowManager.show(ToolWindowLayoutState(), ToolWindowId.OUTPUT)
-        val hidden = ToolWindowManager.hide(shown, ToolWindowId.OUTPUT)
+        val shown = ToolWindowManager.show(ToolWindowLayoutState(), ToolWindowId.RUN)
+        val hidden = ToolWindowManager.hide(shown, ToolWindowId.RUN)
 
-        assertNull(hidden.zone(ToolWindowZone.BOTTOM_RIGHT).open)
-        assertTrue(hidden.zone(ToolWindowZone.BOTTOM_RIGHT).windows.contains(ToolWindowId.OUTPUT))
+        assertNull(hidden.zone(ToolWindowZone.BOTTOM_LEFT).open)
+        assertTrue(hidden.zone(ToolWindowZone.BOTTOM_LEFT).windows.contains(ToolWindowId.RUN))
     }
 
     @Test

@@ -27,9 +27,14 @@ internal fun WorkbenchViewModel.saveAll() {
     saveDocuments(dirty)
 }
 
-internal fun WorkbenchViewModel.saveDocuments(targets: List<WorkbenchViewModel.OpenDocumentState>) {
-    if (busy || invalidated)
+internal fun WorkbenchViewModel.saveDocuments(
+    targets: List<WorkbenchViewModel.OpenDocumentState>,
+    afterSave: (() -> Unit)? = null,
+) {
+    if (busy || invalidated) {
+        alert("message.databench.busy")
         return
+    }
 
     busy = true
     publish()
@@ -49,6 +54,7 @@ internal fun WorkbenchViewModel.saveDocuments(targets: List<WorkbenchViewModel.O
             .invoke(toSave)
             .whenComplete { result, error ->
                 onClient {
+                    if (invalidated) return@onClient
                     busy = false
                     if (error != null || result == null) {
                         val failure = error.asWorkspaceErrorOrIo()
@@ -56,6 +62,12 @@ internal fun WorkbenchViewModel.saveDocuments(targets: List<WorkbenchViewModel.O
                         emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(failure)))
                     } else {
                         applySaveAll(result)
+                        if (result.allSucceeded &&
+                            result.skippedReadOnlyCount == 0 &&
+                            targets.none(::isDirty)
+                        ) {
+                            afterSave?.invoke()
+                        }
                     }
                     publish()
                 }
@@ -72,6 +84,7 @@ internal fun WorkbenchViewModel.applySaveAll(result: SaveAllResult) {
             is DocumentSaveResult.Saved -> {
                 document.stamp = save.stamp
                 document.session.markSaved(outcome.text)
+                checkpoint(document)
                 notifyLanguage(document)
             }
 
@@ -88,7 +101,6 @@ internal fun WorkbenchViewModel.applySaveAll(result: SaveAllResult) {
 
             is DocumentSaveResult.Conflict -> {
                 failures += outcome.path.toString()
-                reportProblem(WorkspaceError.Conflict(), outcome.path)
                 emit(
                     WorkbenchEffect.ShowMessage(
                         WorkspaceMessages.error(WorkspaceError.Conflict())
@@ -103,12 +115,12 @@ internal fun WorkbenchViewModel.applySaveAll(result: SaveAllResult) {
 
             is DocumentSaveResult.Failure -> {
                 failures += outcome.path.toString()
-                reportProblem(save.error, outcome.path)
                 emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(save.error)))
                 logOutput(
                     "Save",
                     UiText("output.databench.save.failed", outcome.path.toString()),
                     MessageSeverity.ERROR,
+                    WorkspaceMessages.error(save.error).detail,
                 )
             }
         }
@@ -149,27 +161,33 @@ internal fun WorkbenchViewModel.applySaveAll(result: SaveAllResult) {
     }
 }
 
-
-internal fun WorkbenchViewModel.openFile(path: WorkspacePath) {
+internal fun WorkbenchViewModel.openFile(
+    path: WorkspacePath,
+    destination: EditorLocation? = null,
+    direction: HistoryDirection? = null,
+) {
+    val group = if (editorSplitEnabled) destination?.group ?: activeGroup else EditorGroupId.PRIMARY
+    val request = OpenRequest(++navigationSequence, group, destination, direction)
     val existing = documents.values.firstOrNull { it.path == path }
     if (existing != null) {
-        addToGroup(existing, activeGroup)
+        if (!prepareNavigation(request, existing.session.text)) return
+        projectFocused = false
+        addToGroup(existing, group)
+        destination?.restore(existing.sessions.getValue(group))
         publish()
         emit(WorkbenchEffect.FocusDocument(existing.documentId))
+        reviewDraft(existing)
         return
     }
 
-    busy = true
+    if (opening.put(path, request) != null) return
     publish()
     useCases.openDocument
             .invoke(path)
             .whenComplete { result, error ->
                 onClient {
-                    if (invalidated) {
-                        busy = false
-                        return@onClient
-                    }
-                    busy = false
+                    val pending = opening.remove(path) ?: return@onClient
+                    if (invalidated) return@onClient
                     val failure = when {
                         error != null -> error.asWorkspaceErrorOrIo()
                         result == null -> WorkspaceError.Io("empty open result")
@@ -180,6 +198,11 @@ internal fun WorkbenchViewModel.openFile(path: WorkspacePath) {
                     }
                     if (failure != null || result == null) {
                         val resolved = failure ?: WorkspaceError.Io("empty open result")
+                        if (pending.ticket == navigationSequence &&
+                            resolved is WorkspaceError.NotFound
+                        ) {
+                            navigationHistory.discard(pending)
+                        }
                         reportProblem(resolved, path)
                         emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(resolved)))
                         publish()
@@ -187,6 +210,10 @@ internal fun WorkbenchViewModel.openFile(path: WorkspacePath) {
                     }
 
                     val opened = (result as OpenDocumentResult.Opened).document
+                    if (pending.ticket == navigationSequence &&
+                        !prepareNavigation(pending, opened.text)
+                    )
+                        return@onClient
                     val documentSession = EditorDocumentSession(
                         document = EditorDocument(opened.text),
                         baselineText = opened.text,
@@ -199,22 +226,28 @@ internal fun WorkbenchViewModel.openFile(path: WorkspacePath) {
                         session = documentSession,
                     )
                     documents[document.documentId] = document
-                    addToGroup(document, activeGroup)
+                    val targetGroup =
+                        if (editorSplitEnabled) pending.group else EditorGroupId.PRIMARY
+                    val previousGroup = activeGroup
+                    val previousTab = groups.getValue(targetGroup).activeId
+                    addToGroup(document, targetGroup)
                     notifyLanguage(document)
-                    documentSession.views[EditorGroupId.PRIMARY]?.let {
+                    if (pending.ticket != navigationSequence) {
+                        if (previousTab != null) groups.getValue(targetGroup).activeId = previousTab
+                        activeGroup = previousGroup
+                        publish()
+                        return@onClient
+                    }
+                    projectFocused = false
+                    documentSession.views[activeGroup]?.let {
+                        pending.destination?.restore(it)
                         it.setSettings(editorSettings)
                         it.ensureDerived()
                     }
                     rememberRecent(document.path)
-                    pendingProblem?.takeIf { it.path == document.path }?.let { problem ->
-                        problem.range?.let { range ->
-                            documentSession.views[EditorGroupId.PRIMARY]
-                                    ?.controller?.setSelection(range.start, range.end)
-                        }
-                        pendingProblem = null
-                    }
                     publish()
                     emit(WorkbenchEffect.FocusDocument(document.documentId))
+                    reviewDraft(document)
                 }
             }
 }
@@ -227,6 +260,14 @@ internal fun WorkbenchViewModel.addToGroup(
     view.setSettings(editorSettings)
     view.controller.readOnly = document.session.readOnly || document.readOnly
     view.ensureDerived()
+    intelligence.index?.let { snapshot ->
+        view.setAnalysis(
+            snapshot.files[document.path],
+            snapshot,
+            intelligence.diagnostics.filter { it.path == document.path },
+            intelligence.runtime?.enabledPacks?.workspacePackOrder,
+        )
+    }
     val groupState = groups.getValue(group)
     if (document.documentId !in groupState.documents) {
         groupState.documents += document.documentId
@@ -238,6 +279,8 @@ internal fun WorkbenchViewModel.addToGroup(
 
 internal fun WorkbenchViewModel.activate(documentId: DocumentId, group: EditorGroupId) {
     val document = documents[documentId] ?: return
+    navigationSequence++
+    projectFocused = false
     if (documentId !in groups.getValue(group).documents) {
         addToGroup(document, group)
     } else {
@@ -246,12 +289,50 @@ internal fun WorkbenchViewModel.activate(documentId: DocumentId, group: EditorGr
     }
     publish()
     emit(WorkbenchEffect.FocusDocument(documentId))
+    reviewDraft(document)
+}
+
+fun WorkbenchViewModel.saveBeforeClose(request: ConfirmationRequest, close: () -> Unit) {
+    val targets = when (request.kind) {
+        ConfirmationKind.CLOSE_DOCUMENT -> listOfNotNull(request.documentId?.let(documents::get))
+        ConfirmationKind.CLOSE_WORKBENCH -> documents.values.filter(::isDirty)
+        else -> return
+    }
+    saveDocuments(targets) {
+        if (invalidated) return@saveDocuments
+        if (request.kind == ConfirmationKind.CLOSE_DOCUMENT) {
+            request.documentId?.let(::removeDocument)
+        } else if (documents.values.any(::isDirty)) {
+            return@saveDocuments
+        }
+        close()
+    }
 }
 
 internal fun WorkbenchViewModel.closeDocument(documentId: DocumentId) {
     val document = documents[documentId]
         ?: return
 
+    val group = groups.getValue(activeGroup)
+    if (documentId in group.documents &&
+        groups.values.any {
+            it !== group && documentId in it.documents
+        }
+    ) {
+        group.detach(documentId)
+        document.session.closeView(group.id)
+        if (group.documents.isEmpty()) {
+            activeGroup = groups.values.first { it !== group }.id
+            if (group.id == EditorGroupId.PRIMARY) unsplit()
+            else {
+                editorSplitEnabled = false
+                persistSettings()
+            }
+        }
+        publish()
+        activeDocument()?.let { emit(WorkbenchEffect.FocusDocument(it.documentId)) }
+        return
+    }
     if (isDirty(document)) {
         emit(
             WorkbenchEffect.RequestConfirmation(
@@ -273,28 +354,33 @@ internal fun WorkbenchViewModel.closeDocument(documentId: DocumentId) {
     }
 }
 
+private fun WorkbenchViewModel.GroupState.detach(documentId: DocumentId) {
+    val index = documents.indexOf(documentId)
+    if (index < 0) return
+    documents.removeAt(index)
+    if (activeId == documentId) activeId = documents.getOrNull(index) ?: documents.lastOrNull()
+}
+
 internal fun WorkbenchViewModel.removeDocument(documentId: DocumentId) {
     val document = documents[documentId]
         ?: return
     val wasDirty = isDirty(document)
+    if (!invalidated) forgetDraft(document)
     documents.remove(documentId)
+    languageVersions.remove(documentId)
     languageEvents?.documentClosed(documentId, document.path, wasDirty)
 
-    groups.values.forEach { group ->
-        group.documents.remove(documentId)
-        if (group.activeId == documentId) {
-            group.activeId = group.documents.lastOrNull()
-        }
-    }
+    groups.values.forEach { it.detach(documentId) }
     lastDirty.remove(documentId)
     if (groups.getValue(EditorGroupId.SECONDARY).documents.isEmpty()) {
         editorSplitEnabled = false
         activeGroup = EditorGroupId.PRIMARY
-    } else if (groups.getValue(activeGroup).documents.isEmpty()) {
-        activeGroup = EditorGroupId.SECONDARY
+    } else if (groups.getValue(EditorGroupId.PRIMARY).documents.isEmpty()) {
+        unsplit()
     }
     persistSettings()
     publish()
+    activeDocument()?.let { emit(WorkbenchEffect.FocusDocument(it.documentId)) }
 }
 
 internal fun WorkbenchViewModel.closeOthers(documentId: DocumentId) {
@@ -303,6 +389,7 @@ internal fun WorkbenchViewModel.closeOthers(documentId: DocumentId) {
     val removable = group.documents
             .filter { it != documentId }
             .mapNotNull(documents::get)
+            .filterNot { it.pinned }
     val dirty = removable.filter(::isDirty)
     if (dirty.isNotEmpty()) {
         emit(
@@ -315,12 +402,16 @@ internal fun WorkbenchViewModel.closeOthers(documentId: DocumentId) {
         )
     }
     removable.filterNot(::isDirty).forEach { document ->
-        group.documents.remove(document.documentId)
+        group.detach(document.documentId)
+        document.session.closeView(group.id)
         val inOtherGroup = groups.entries.any { (id, other) ->
             id != group.id && document.documentId in other.documents
         }
         if (!inOtherGroup) {
+            if (!invalidated) forgetDraft(document)
             documents.remove(document.documentId)
+            lastDirty.remove(document.documentId)
+            languageVersions.remove(document.documentId)
             languageEvents?.documentClosed(
                 document.documentId,
                 document.path,
@@ -352,7 +443,10 @@ internal fun WorkbenchViewModel.closeAll() {
         it.activeId = null
     }
     documents.clear()
+    lastDirty.clear()
+    languageVersions.clear()
     closed.forEach { document ->
+        if (!invalidated) forgetDraft(document)
         languageEvents?.documentClosed(document.documentId, document.path, false)
     }
     editorSplitEnabled = false
@@ -379,13 +473,26 @@ internal fun WorkbenchViewModel.splitRight(documentId: DocumentId) {
 internal fun WorkbenchViewModel.unsplit() {
     editorSplitEnabled = false
     val secondary = groups.getValue(EditorGroupId.SECONDARY)
+    val selected = activeDocument()?.documentId ?: secondary.activeId
     secondary.documents.forEach { id ->
-        documents[id]?.let { addToGroup(it, EditorGroupId.PRIMARY) }
+        documents[id]?.let { document ->
+            val oldView = document.sessions[EditorGroupId.SECONDARY]
+            val transfer = EditorGroupId.PRIMARY !in document.sessions
+            addToGroup(document, EditorGroupId.PRIMARY)
+            if (transfer && oldView != null) {
+                val selection = oldView.controller.selection
+                val primary = document.sessions.getValue(EditorGroupId.PRIMARY)
+                primary.setSelection(selection.anchor, selection.caret)
+                primary.scrollLine = oldView.scrollLine
+                primary.scrollX = oldView.scrollX
+            }
+        }
         documents[id]?.session?.closeView(EditorGroupId.SECONDARY)
     }
     secondary.documents.clear()
     secondary.activeId = null
     activeGroup = EditorGroupId.PRIMARY
+    if (selected != null) groups.getValue(activeGroup).activeId = selected
     persistSettings()
     publish()
 }
@@ -404,7 +511,11 @@ internal fun WorkbenchViewModel.activateGroup(group: EditorGroupId) {
     }
 }
 
-internal fun WorkbenchViewModel.revertDocument(documentId: DocumentId, confirmed: Boolean) {
+internal fun WorkbenchViewModel.revertDocument(
+    documentId: DocumentId,
+    confirmed: Boolean,
+    after: (() -> Unit)? = null,
+) {
     val document = documents[documentId]
         ?: return
 
@@ -438,52 +549,57 @@ internal fun WorkbenchViewModel.revertDocument(documentId: DocumentId, confirmed
                     if (invalidated)
                         return@onClient
 
-                    val failure = when {
-                        error != null -> error.asWorkspaceErrorOrIo()
-                        result == null -> WorkspaceError.Io("empty revert result")
-                        result is OpenDocumentResult.Failed -> result.error
-                        else -> null
-                    }
-                    if (failure != null || result == null) {
-                        reportProblem(
-                            failure ?: WorkspaceError.Io("empty revert result"),
-                            document.path
-                        )
-                        emit(
-                            WorkbenchEffect.ShowMessage(
-                                WorkspaceMessages.error(
-                                    failure ?: WorkspaceError.Io("empty revert result")
+                    try {
+                        val failure = when {
+                            error != null -> error.asWorkspaceErrorOrIo()
+                            result == null -> WorkspaceError.Io("empty revert result")
+                            result is OpenDocumentResult.Failed -> result.error
+                            else -> null
+                        }
+                        if (failure != null || result == null) {
+                            reportProblem(
+                                failure ?: WorkspaceError.Io("empty revert result"),
+                                document.path
+                            )
+                            emit(
+                                WorkbenchEffect.ShowMessage(
+                                    WorkspaceMessages.error(
+                                        failure ?: WorkspaceError.Io("empty revert result")
+                                    )
                                 )
                             )
-                        )
-                        publish()
-                        return@onClient
-                    }
+                            publish()
+                            return@onClient
+                        }
 
-                    if (document.session.documentVersion != version) {
-                        emit(
-                            WorkbenchEffect.ShowMessage(
-                                WorkspaceMessages.warning(
-                                    "message.databench.revert.changed",
-                                    document.path.toString(),
+                        if (document.session.documentVersion != version) {
+                            emit(
+                                WorkbenchEffect.ShowMessage(
+                                    WorkspaceMessages.warning(
+                                        "message.databench.revert.changed",
+                                        document.path.toString(),
+                                    )
                                 )
                             )
-                        )
-                        publish()
-                        return@onClient
-                    }
+                            publish()
+                            return@onClient
+                        }
 
-                    val opened = (result as OpenDocumentResult.Opened).document
-                    document.stamp = opened.stamp
-                    document.readOnly = opened.readOnly
-                    document.session.readOnly = opened.readOnly
-                    document.session.reload(opened.text)
-                    logOutput(
-                        "File",
-                        UiText("output.databench.file.reverted", document.path.toString()),
-                    )
-                    notifyLanguage(document)
-                    publish()
+                        val opened = (result as OpenDocumentResult.Opened).document
+                        document.stamp = opened.stamp
+                        document.readOnly = opened.readOnly
+                        document.session.readOnly = refactoring.applying || opened.readOnly
+                        document.session.reload(opened.text)
+                        forgetDraft(document)
+                        logOutput(
+                            "File",
+                            UiText("output.databench.file.reverted", document.path.toString()),
+                        )
+                        notifyLanguage(document)
+                        publish()
+                    } finally {
+                        after?.invoke()
+                    }
                 }
             }
 }
@@ -494,7 +610,6 @@ internal fun isDirty(document: WorkbenchViewModel.OpenDocumentState): Boolean =
 internal fun WorkbenchViewModel.activeDocument(): WorkbenchViewModel.OpenDocumentState? =
     groups.getValue(activeGroup).activeId?.let(documents::get)
         ?: groups.getValue(activeGroup).documents.lastOrNull()?.let(documents::get)
-
 
 internal fun WorkbenchViewModel.rememberRecent(path: WorkspacePath) {
     recentPaths.remove(path)
@@ -507,6 +622,7 @@ internal fun WorkbenchViewModel.rememberRecent(path: WorkspacePath) {
 
 fun WorkbenchViewModel.discardAll() {
     documents.values.forEach { document ->
+        if (!invalidated) forgetDraft(document)
         document.session.revertToBaseline()
     }
     lastDirty.clear()

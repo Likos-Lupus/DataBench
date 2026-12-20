@@ -218,7 +218,6 @@ fun WorkbenchViewModel.deleteFile(
             }
 }
 
-
 internal fun WorkbenchViewModel.requestDelete(path: WorkspacePath) {
     emit(
         WorkbenchEffect.RequestConfirmation(
@@ -240,6 +239,7 @@ internal fun WorkbenchViewModel.refreshWorkspace(preferredSelection: WorkspacePa
 
     busy = true
     publish()
+    treeExpansion.cancel()
     val loaded = tree.loadedDirectories()
     useCases.refreshWorkspace
             .invoke(loaded)
@@ -298,46 +298,141 @@ internal fun WorkbenchViewModel.refreshWorkspace(preferredSelection: WorkspacePa
 }
 
 internal fun WorkbenchViewModel.toggleDirectory(path: WorkspacePath) {
-    val needsChildren = tree.toggle(path)
+    if (tree.toggle(path)) treeExpansion.load(path)
+    else if (path !in tree.expandedPaths()) treeExpansion.cancel(path)
     publish()
-    if (needsChildren) {
-        loadDirectory(path)
+}
+
+internal fun WorkbenchViewModel.expandAll() =
+    treeExpansion.expand()
+
+internal fun WorkbenchViewModel.collapseProject() {
+    treeExpansion.cancel()
+    tree.expandedPaths().forEach(tree::collapse)
+    tree.select(tree.selectedPath?.let { WorkspacePath.packRoot(it.packId) })
+    treeScrollRow = 0
+    publish()
+}
+
+internal class ProjectTreeExpansion(
+    private val owner: WorkbenchViewModel,
+) {
+
+    private val queue = linkedSetOf<WorkspacePath>()
+    private val recursive = mutableSetOf<WorkspacePath>()
+    private val loading = mutableMapOf<WorkspacePath, Long>()
+    private var epoch = 0L
+    private var remaining = 0
+    private var draining = false
+
+    fun cancel() {
+        epoch++
+        recursive.clear()
+        queue.forEach(owner.tree::collapse)
+        queue.clear()
+        loading.keys.forEach {
+            owner.tree.setLoading(it, false)
+            owner.tree.collapse(it)
+        }
     }
-}
 
-internal fun WorkbenchViewModel.expandAll() {
-    tree.rows()
-            .mapNotNull { it.path }
-            .filter { tree.entry(it)?.isDirectory == true }
-            .forEach { path ->
-                if (tree.expand(path)) {
-                    loadDirectory(path, publishAfter = false)
-                }
+    fun cancel(path: WorkspacePath) {
+        fun below(candidate: WorkspacePath): Boolean =
+            candidate.packId == path.packId &&
+                    candidate.relative.take(path.relative.size) == path.relative
+        recursive.removeIf(::below)
+        queue.removeIf { child ->
+            if (!below(child)) return@removeIf false
+            owner.tree.collapse(child)
+            true
+        }
+    }
+
+    fun expand() =
+        with(owner) {
+            if (invalidated || busy) return@with
+            remaining = MAX_DIRECTORIES
+            val loaded = tree.loadedDirectories()
+            loaded.forEach(tree::expand)
+            for (row in tree.rows()) {
+                val path = row.path ?: continue
+                if (row.isDirectory && path !in loaded) enqueue(path)
             }
-    publish()
-}
+            drain()
+        }
 
-internal fun WorkbenchViewModel.loadDirectory(path: WorkspacePath, publishAfter: Boolean = true) {
-    tree.setLoading(path, true)
-    if (publishAfter) publish()
-    useCases.listDirectory
-            .invoke(path)
-            .whenComplete { entries, error ->
-                onClient {
-                    if (invalidated)
-                        return@onClient
+    fun load(path: WorkspacePath) {
+        if (loading[path] != epoch) queue.add(path)
+        drain()
+    }
 
-                    val failure = error.asWorkspaceErrorOrIoOrNull()
-                    if (failure != null) {
-                        tree.setLoading(path, false)
-                        reportProblem(failure, path)
-                        emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(failure)))
-                    } else {
-                        tree.setChildren(path, entries.orEmpty())
+    private fun enqueue(path: WorkspacePath) {
+        if (remaining <= 0 || path.relative.size > MAX_DEPTH || !recursive.add(path)) return
+        remaining--
+        owner.tree.expand(path)
+        if (loading[path] != epoch) queue.add(path)
+    }
+
+    private fun drain(): Unit =
+        with(owner) {
+            if (draining || invalidated) return@with
+            draining = true
+            try {
+                while (queue.isNotEmpty() && loading.size < MAX_CONCURRENT) {
+                    val candidate = queue.firstOrNull { it !in loading } ?: break
+                    queue.remove(candidate)
+                    if (tree.entry(candidate)?.isDirectory != true) continue
+                    val request = epoch
+                    loading[candidate] = request
+                    tree.setLoading(candidate, true)
+                    useCases.listDirectory.invoke(candidate).whenComplete { entries, error ->
+                        onClient { complete(candidate, request, entries.orEmpty(), error) }
                     }
-                    publish()
+                }
+            } finally {
+                draining = false
+            }
+            publish()
+        }
+
+    private fun complete(
+        path: WorkspacePath,
+        request: Long,
+        entries: List<FileEntry>,
+        error: Throwable?,
+    ): Unit =
+        with(owner) {
+            loading.remove(path)
+            if (invalidated) return@with
+            if (epoch == request && tree.entry(path) != null) {
+                val expandChildren = recursive.remove(path)
+                val failure = error.asWorkspaceErrorOrIoOrNull()
+                if (failure != null) {
+                    tree.setLoading(path, false)
+                    tree.collapse(path)
+                    reportProblem(failure, path)
+                    emit(WorkbenchEffect.ShowMessage(WorkspaceMessages.error(failure)))
+                } else {
+                    tree.setChildren(path, entries)
+                    if (expandChildren) {
+                        for (entry in entries) {
+                            if (entry.isDirectory && entry.path.parent() == path)
+                                enqueue(entry.path)
+                        }
+                    }
                 }
             }
+            drain()
+        }
+
+    private companion object {
+
+        const val MAX_CONCURRENT = 2
+        const val MAX_DIRECTORIES = 2048
+        const val MAX_DEPTH = 32
+
+    }
+
 }
 
 internal fun WorkbenchViewModel.refreshAfterCreate(path: WorkspacePath) {
@@ -376,9 +471,8 @@ internal fun WorkbenchViewModel.refreshDirectory(path: WorkspacePath?) {
             }
 }
 
-
 internal fun WorkbenchViewModel.writablePack(): FileEntry? {
-    val selected = tree.selectedPath?.let(tree::entry)
+    val selected = actionPath()?.let(tree::entry)
 
     if (selected != null) {
         val root = tree.entry(WorkspacePath.packRoot(selected.path.packId))
@@ -402,14 +496,13 @@ internal fun WorkbenchViewModel.writablePack(): FileEntry? {
             .firstOrNull { !it.readOnly }
 }
 
-
 internal fun WorkbenchViewModel.initialNewPath(): String {
-    val selected = selectedEntry()
-    if (selected != null) {
-        val base = if (selected.isDirectory) {
-            selected.path.relative
+    val path = actionPath()
+    if (path != null) {
+        val base = if (tree.entry(path)?.isDirectory == true) {
+            path.relative
         } else {
-            selected.path.relative.dropLast(1)
+            path.relative.dropLast(1)
         }
         val prefix = base.joinToString("/")
         return if (prefix.isEmpty()) {

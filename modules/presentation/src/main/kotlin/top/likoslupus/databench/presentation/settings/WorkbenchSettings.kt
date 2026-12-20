@@ -10,7 +10,9 @@ data class WorkbenchSettings(
     val editorSplitEnabled: Boolean = false,
     val editorSplitFraction: Double = 0.5,
     val recentFiles: List<String> = emptyList(),
-    val uiScale: Float = 0.5f,
+    val disabledPlugins: Set<String> = emptySet(),
+    val showNotifications: Boolean = true,
+    val uiScale: Float = 1f,
 ) {
 
     fun normalized(): WorkbenchSettings =
@@ -18,7 +20,7 @@ data class WorkbenchSettings(
             layout = layout.normalized(),
             editor = editor.normalized(),
             editorSplitFraction = editorSplitFraction.coerceIn(0.25, 0.75),
-            uiScale = uiScale.coerceIn(MIN_UI_SCALE, MAX_UI_SCALE),
+            uiScale = (uiScale.takeIf(Float::isFinite) ?: 1f).coerceIn(MIN_UI_SCALE, MAX_UI_SCALE),
         )
 
     companion object {

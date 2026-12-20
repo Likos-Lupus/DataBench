@@ -31,8 +31,8 @@ class WorkbenchLayoutTest {
                     open = ToolWindowId.PROBLEMS,
                 ),
                 ToolWindowZone.BOTTOM_RIGHT to ZoneLayout(
-                    windows = listOf(ToolWindowId.OUTPUT),
-                    open = ToolWindowId.OUTPUT,
+                    windows = listOf(ToolWindowId.RUN),
+                    open = ToolWindowId.RUN,
                 ),
             ),
         )
@@ -218,6 +218,41 @@ class WorkbenchLayoutTest {
             maxRects.zone(ToolWindowZone.BOTTOM_LEFT)!!.rect.height >
                     normalRects.zone(ToolWindowZone.BOTTOM_LEFT)!!.rect.height,
         )
+    }
+
+    @Test
+    fun resizingEitherHalfOfADockUpdatesItsHiddenSiblingAndExitsMaximizedMode() {
+        val initial = openAllZones()
+        val maximized = ToolWindowManager.toggleMaximized(initial, ToolWindowId.PROBLEMS)
+        val resized = ToolWindowManager.setFraction(maximized, ToolWindowZone.BOTTOM_RIGHT, 0.2)
+        val rects = WorkbenchLayout.calculate(1200, 720, resized)
+        val left = rects.zone(ToolWindowZone.BOTTOM_LEFT)!!
+        val right = rects.zone(ToolWindowZone.BOTTOM_RIGHT)!!
+        assertEquals((rects.leftStripe.height * 0.2).toInt(), left.rect.height)
+        assertEquals(left.rect.right + metrics.splitterSize, right.rect.x)
+        assertEquals(left.splitter!!.right, right.rect.x)
+        val hidden = ToolWindowManager.hide(initial, ToolWindowId.PROJECT)
+        val widened = ToolWindowManager.setFraction(hidden, ToolWindowZone.LEFT_BOTTOM, 0.35)
+        val restored = ToolWindowManager.show(widened, ToolWindowId.PROJECT)
+        assertEquals(0.35, restored.zone(ToolWindowZone.LEFT_TOP).fraction)
+    }
+
+    @Test
+    fun smallWindowsRetainEditorSpaceAndDoNotLetStackedPanelsOverlapTheStatusBar() {
+        for (width in listOf(180, 340, 427, 600, 854)) {
+            for (height in listOf(124, 180, 208, 240, 275, 340)) {
+                val state = openAllZones().copy(showStripeLabels = true, sideSplitFraction = 0.85)
+                val rects = WorkbenchLayout.calculate(width, height, state)
+                assertTrue(rects.editor.width >= metrics.minEditorWidth)
+                assertTrue(
+                    rects.editor.height >= minOf(metrics.minEditorHeight, rects.leftStripe.height)
+                )
+                for (panel in rects.zones.values) {
+                    assertTrue(panel.rect.bottom <= rects.status.y)
+                    assertTrue(panel.content.bottom <= panel.rect.bottom)
+                }
+            }
+        }
     }
 
     @Test

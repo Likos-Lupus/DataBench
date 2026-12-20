@@ -2,6 +2,15 @@ package top.likoslupus.databench.presentation.action
 
 object ActionIds {
 
+    val EXTEND_SELECTION = ActionId("databench.editor.extendSelection")
+    val SHRINK_SELECTION = ActionId("databench.editor.shrinkSelection")
+    val SURROUND = ActionId("databench.editor.surround")
+    val RECENT_LOCATIONS = ActionId("databench.navigation.recentLocations")
+    val FIND_TODOS = ActionId("databench.navigation.findTodos")
+    val PREVIOUS_TAB = ActionId("databench.tab.previous")
+    val NEXT_TAB = ActionId("databench.tab.next")
+    val RESOURCE_PREVIEW = ActionId("databench.editor.preview")
+
     val WORKSPACE_OPEN = ActionId("databench.workspace.open")
     val WORKSPACE_REFRESH = ActionId("databench.workspace.refresh")
 
@@ -54,6 +63,17 @@ object ActionIds {
     val EDITOR_COMPLETE = ActionId("databench.editor.complete")
     val EDITOR_SMART_COMPLETE = ActionId("databench.editor.smartComplete")
     val EDITOR_REFORMAT = ActionId("databench.editor.reformat")
+    val DOCUMENTATION = ActionId("databench.editor.documentation")
+    val CALL_HIERARCHY = ActionId("databench.navigation.callHierarchy")
+    val GO_TO_SYMBOL = ActionId("databench.navigation.goToSymbol")
+    val BOOKMARK = ActionId("databench.editor.bookmark")
+    val BOOKMARKS = ActionId("databench.navigation.bookmarks")
+    val RENAME_RESOURCE = ActionId("databench.refactor.rename")
+    val MOVE_RESOURCE = ActionId("databench.refactor.move")
+    val EXTRACT_FUNCTION = ActionId("databench.refactor.extractFunction")
+    val SAFE_DELETE = ActionId("databench.refactor.safeDelete")
+    val RENAME_NAMESPACE = ActionId("databench.refactor.renameNamespace")
+    val RENAME_OBJECTIVE = ActionId("databench.refactor.renameObjective")
     val REFACTOR_THIS = ActionId("databench.refactor.this")
 
     val NAVIGATION_SEARCH_EVERYWHERE = ActionId("databench.navigation.searchEverywhere")
@@ -62,6 +82,9 @@ object ActionIds {
     val NAVIGATION_RECENT_FILES = ActionId("databench.navigation.recentFiles")
     val NAVIGATION_NEXT_PROBLEM = ActionId("databench.navigation.nextProblem")
     val NAVIGATION_PREVIOUS_PROBLEM = ActionId("databench.navigation.previousProblem")
+    val NAVIGATION_BACK = ActionId("databench.navigation.back")
+    val NAVIGATION_FORWARD = ActionId("databench.navigation.forward")
+    val NAVIGATION_SHOW_USAGES = ActionId("databench.navigation.showUsages")
     val NAVIGATION_GO_TO_DEFINITION = ActionId("databench.navigation.goToDefinition")
     val NAVIGATION_FIND_USAGES = ActionId("databench.navigation.findUsages")
 
@@ -70,7 +93,13 @@ object ActionIds {
     val TOOLWINDOW_DATAPACK = ActionId("databench.toolwindow.datapack")
     val TOOLWINDOW_PROBLEMS = ActionId("databench.toolwindow.problems")
     val TOOLWINDOW_RUN = ActionId("databench.toolwindow.run")
-    val TOOLWINDOW_OUTPUT = ActionId("databench.toolwindow.output")
+    val CONSOLE = ActionId("databench.console")
+    val NOTIFICATIONS = ActionId("databench.notifications")
+    val CALLERS = ActionId("databench.navigation.callers")
+    val CALLEES = ActionId("databench.navigation.callees")
+    val COPY_RESOURCE = ActionId("databench.refactor.copy")
+    val INLINE_FUNCTION = ActionId("databench.refactor.inline")
+    val RENAME_MACRO = ActionId("databench.refactor.renameMacro")
     val TOOLWINDOW_SEARCH_RESULTS = ActionId("databench.toolwindow.searchResults")
 
     val PROJECT_EXPAND_ALL = ActionId("databench.project.expandAll")
@@ -79,6 +108,9 @@ object ActionIds {
     val SETTINGS_OPEN = ActionId("databench.settings.open")
     val KEYMAP_OPEN = ActionId("databench.keymap.open")
     val KEYMAP_RESET = ActionId("databench.keymap.reset")
+    val ZOOM_IN = ActionId("databench.view.zoomIn")
+    val ZOOM_OUT = ActionId("databench.view.zoomOut")
+    val ZOOM_RESET = ActionId("databench.view.zoomReset")
     val VIEW_RESET_LAYOUT = ActionId("databench.view.resetLayout")
     val VIEW_TOGGLE_STRIPE_LABELS = ActionId("databench.view.toggleStripeLabels")
     val VIEW_TOGGLE_BREADCRUMBS = ActionId("databench.view.toggleBreadcrumbs")

@@ -26,6 +26,7 @@ class ProjectTreeModel {
         var expanded: Boolean = false,
     )
 
+    private var visibleRows: List<TreeRow>? = null
     private val root = Node(loaded = true, expanded = true)
     private val nodes = HashMap<WorkspacePath, Node>()
     private val expandedPaths = HashSet<WorkspacePath>()
@@ -34,6 +35,7 @@ class ProjectTreeModel {
         private set
 
     fun setRoot(entries: List<FileEntry>) {
+        visibleRows = null
         nodes.clear()
         root.children = sorted(entries).map { it.path }
         entries.forEach {
@@ -45,6 +47,7 @@ class ProjectTreeModel {
     }
 
     fun setChildren(parent: WorkspacePath, entries: List<FileEntry>) {
+        visibleRows = null
         val node = nodes[parent] ?: return
         val newEntries = sorted(entries)
         val newChildren = newEntries.map { it.path }.toSet()
@@ -69,11 +72,13 @@ class ProjectTreeModel {
     }
 
     fun setLoading(path: WorkspacePath, loading: Boolean) {
+        visibleRows = null
         val node = nodes[path] ?: return
         node.loading = loading
     }
 
     fun toggle(path: WorkspacePath): Boolean {
+        visibleRows = null
         val node = nodes[path] ?: return false
         if (node.entry?.isDirectory != true) return false
         node.expanded = !node.expanded
@@ -82,6 +87,7 @@ class ProjectTreeModel {
     }
 
     fun expand(path: WorkspacePath): Boolean {
+        visibleRows = null
         val node = nodes[path] ?: return false
         if (node.entry?.isDirectory != true || node.expanded) return false
         node.expanded = true
@@ -90,6 +96,7 @@ class ProjectTreeModel {
     }
 
     fun collapse(path: WorkspacePath) {
+        visibleRows = null
         val node = nodes[path] ?: return
         node.expanded = false
         expandedPaths -= path
@@ -103,6 +110,7 @@ class ProjectTreeModel {
         nodes[path]?.entry
 
     fun remove(path: WorkspacePath) {
+        visibleRows = null
         val parent = path.parent() ?: return
         val parentNode = nodes[parent] ?: return
         parentNode.children = parentNode.children.filterNot { it == path }
@@ -126,6 +134,7 @@ class ProjectTreeModel {
     }
 
     fun rows(): List<TreeRow> {
+        visibleRows?.let { return it }
         val result = ArrayList<TreeRow>()
         result += TreeRow(
             path = null,
@@ -138,7 +147,7 @@ class ProjectTreeModel {
             loading = false,
         )
         root.children.forEach { appendRows(it, 1, result) }
-        return result
+        return Collections.unmodifiableList(result).also { visibleRows = it }
     }
 
     fun visiblePaths(): List<WorkspacePath> =

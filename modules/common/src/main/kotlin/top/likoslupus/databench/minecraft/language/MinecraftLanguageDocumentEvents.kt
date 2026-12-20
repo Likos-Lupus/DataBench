@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
  * inside [top.likoslupus.databench.application.language.LanguageAnalysisCoordinator].
  */
 class MinecraftLanguageDocumentEvents(
-    private val session: MinecraftLanguageSession,
+    private val session: WorkspaceLanguageSession,
 ) : LanguageAnalysisEvents {
 
     private val lastVersions = ConcurrentHashMap<DocumentId, Pair<WorkspacePath, Long>>()
@@ -55,6 +55,9 @@ class MinecraftLanguageDocumentEvents(
         session.forgetPath(source)
         session.reindexDiskFile(target)
     }
+
+    override fun runtimeChanged() =
+        lastVersions.clear()
 
     override fun workspaceInvalidated() {
         lastVersions.clear()

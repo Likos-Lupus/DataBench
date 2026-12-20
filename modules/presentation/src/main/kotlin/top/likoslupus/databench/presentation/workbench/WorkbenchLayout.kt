@@ -72,14 +72,18 @@ object WorkbenchLayout {
         val safeWidth = width.coerceAtLeast(1)
         val safeHeight = height.coerceAtLeast(1)
 
-        val toolbar = WorkbenchRect(0, 0, safeWidth, metrics.toolbarHeight)
+        val toolbar =
+            WorkbenchRect(0, 0, safeWidth, metrics.toolbarHeight.coerceAtMost(safeHeight - 1))
+        val statusHeight = metrics.statusHeight.coerceAtMost(safeHeight - toolbar.height - 1)
         val status = WorkbenchRect(
             0,
-            (safeHeight - metrics.statusHeight).coerceAtLeast(metrics.toolbarHeight),
+            safeHeight - statusHeight,
             safeWidth,
-            metrics.statusHeight,
+            statusHeight,
         )
-        val breadcrumbs = if (state.navigationBar == NavigationBarPosition.TOP) {
+        val breadcrumbs = if (state.navigationBar == NavigationBarPosition.TOP &&
+            status.y - toolbar.bottom >= metrics.breadcrumbHeight + metrics.minEditorHeight
+        ) {
             WorkbenchRect(0, toolbar.bottom, safeWidth, metrics.breadcrumbHeight)
         } else {
             null
@@ -88,8 +92,11 @@ object WorkbenchLayout {
         val contentBottom = status.y.coerceAtLeast(contentTop)
         val contentHeight = (contentBottom - contentTop).coerceAtLeast(1)
 
-        val leftStripeWidth = stripeWidth(state, ToolWindowAnchor.LEFT, metrics, safeWidth)
-        val rightStripeWidth = stripeWidth(state, ToolWindowAnchor.RIGHT, metrics, safeWidth)
+        val stripeLimit = ((safeWidth - metrics.minEditorWidth) / 2).coerceAtLeast(0)
+        val leftStripeWidth =
+            stripeWidth(state, ToolWindowAnchor.LEFT, metrics, safeWidth).coerceAtMost(stripeLimit)
+        val rightStripeWidth =
+            stripeWidth(state, ToolWindowAnchor.RIGHT, metrics, safeWidth).coerceAtMost(stripeLimit)
         val leftStripe = WorkbenchRect(0, contentTop, leftStripeWidth, contentHeight)
         val rightStripe = WorkbenchRect(
             (safeWidth - rightStripeWidth).coerceAtLeast(0),
@@ -99,7 +106,18 @@ object WorkbenchLayout {
         )
 
         val narrow = safeWidth < metrics.narrowWidth
-        val short = safeHeight < metrics.shortHeight
+        val stacked = listOf(ToolWindowAnchor.LEFT, ToolWindowAnchor.RIGHT).any { anchor ->
+            state.zone(ToolWindowZone.of(anchor, true)).open != null &&
+                    state.zone(ToolWindowZone.of(anchor, false)).open != null
+        }
+        val minCenterHeight = if (stacked) {
+            maxOf(
+                metrics.minEditorHeight,
+                (metrics.toolWindowHeaderHeight + 24) * 2 + metrics.splitterSize
+            )
+        } else metrics.minEditorHeight
+        val short = safeHeight < metrics.shortHeight ||
+                contentHeight < minCenterHeight + metrics.splitterSize + metrics.minBottomHeight
 
         fun open(zone: ToolWindowZone): ZoneLayout? =
             state.zone(zone).takeIf {
@@ -114,25 +132,30 @@ object WorkbenchLayout {
         val bottomLeft = open(ToolWindowZone.BOTTOM_LEFT)
         val bottomRight = open(ToolWindowZone.BOTTOM_RIGHT)
 
-        val leftColumnWidth = (leftTop ?: leftBottom)
-            ?.let { resolveWidth(it, safeWidth, metrics) } ?: 0
-        val rightColumnWidth = (rightTop ?: rightBottom)
-            ?.let { resolveWidth(it, safeWidth, metrics) } ?: 0
+        val dockWidth = rightStripe.x - leftStripe.right
+        fun columnWidth(primary: ZoneLayout?, secondary: ZoneLayout?): Int {
+            val layout = primary ?: secondary ?: return 0
+            val maximized = layout.maximized || secondary?.maximized == true
+            val fraction = if (maximized) ZoneLayout.MAXIMIZED_FRACTION else layout.fraction
+            return (dockWidth * fraction).toInt().coerceAtLeast(metrics.minSideWidth)
+        }
 
-        val sideBudget = (safeWidth - leftStripeWidth - rightStripeWidth -
-                metrics.minEditorWidth - metrics.splitterSize * 2).coerceAtLeast(0)
-        val bothSidesOpen = leftColumnWidth > 0 && rightColumnWidth > 0
-        val maxLeftWidth = if (bothSidesOpen) sideBudget / 2 else sideBudget
-        val maxRightWidth = if (bothSidesOpen) sideBudget / 2 else sideBudget
-        val fittedLeftWidth = leftColumnWidth.coerceAtMost(maxLeftWidth)
-        val fittedRightWidth = rightColumnWidth.coerceAtMost(maxRightWidth)
+        val leftWidth = columnWidth(leftTop, leftBottom)
+        val rightWidth = columnWidth(rightTop, rightBottom)
+        val columnCount = listOf(leftWidth, rightWidth).count { it > 0 }
+        val sideBudget =
+            (dockWidth - metrics.minEditorWidth - metrics.splitterSize * columnCount).coerceAtLeast(
+                0
+            )
+        val fittedLeftWidth = if (leftWidth + rightWidth <= sideBudget) leftWidth else {
+            leftWidth.coerceAtMost(maxOf(sideBudget / 2, sideBudget - rightWidth))
+        }
+        val fittedRightWidth = rightWidth.coerceAtMost(sideBudget - fittedLeftWidth)
 
-        val bottomLeftWidth = bottomLeft?.let { resolveBottomWidth(it, safeWidth, metrics) } ?: 0
-        val bottomRightWidth = bottomRight?.let { resolveBottomWidth(it, safeWidth, metrics) } ?: 0
         val bottomHeight = maxOf(
             bottomLeft?.let { resolveBottomHeight(it, contentHeight, metrics) } ?: 0,
             bottomRight?.let { resolveBottomHeight(it, contentHeight, metrics) } ?: 0,
-        )
+        ).coerceAtMost((contentHeight - metrics.splitterSize - minCenterHeight).coerceAtLeast(0))
 
         val zones = LinkedHashMap<ToolWindowZone, ZoneRects>()
         val bottomVisible = bottomHeight > 0
@@ -174,14 +197,13 @@ object WorkbenchLayout {
             metrics,
         )
 
-        val centerLeft = leftX + if (fittedLeftWidth > 0) fittedLeftWidth + metrics.splitterSize else 0
+        val centerLeft =
+            leftX + if (fittedLeftWidth > 0) fittedLeftWidth + metrics.splitterSize else 0
         val centerRight = safeWidth - rightStripeWidth -
                 if (fittedRightWidth > 0) fittedRightWidth + metrics.splitterSize else 0
         val centerWidth = (centerRight - centerLeft).coerceAtLeast(1)
 
         val dockLeft = leftStripe.right
-        val dockRight = rightStripe.x.coerceAtLeast(dockLeft)
-        val dockWidth = (dockRight - dockLeft).coerceAtLeast(1)
         val bottomY = if (bottomVisible) {
             (contentBottom - bottomHeight).coerceAtLeast(contentTop)
         } else {
@@ -189,16 +211,22 @@ object WorkbenchLayout {
         }
 
         if (bottomVisible && bottomLeft != null && bottomRight != null) {
-            val leftWidth = (dockWidth * bottomLeft.splitFraction)
-                    .toInt()
-                    .coerceIn(1, dockWidth - 1)
+            val available = dockWidth - metrics.splitterSize
+            val minimum = minOf(metrics.minSideWidth, available / 2)
+            val bottomWidth = (available * bottomLeft.splitFraction).toInt()
+                    .coerceIn(minimum, available - minimum)
             zones[ToolWindowZone.BOTTOM_LEFT] = zoneRects(
-                WorkbenchRect(dockLeft, bottomY, leftWidth, bottomHeight),
+                WorkbenchRect(dockLeft, bottomY, bottomWidth, bottomHeight),
                 metrics,
                 splitterAtRight = true,
             )
             zones[ToolWindowZone.BOTTOM_RIGHT] = zoneRects(
-                WorkbenchRect(dockLeft + leftWidth, bottomY, dockWidth - leftWidth, bottomHeight),
+                WorkbenchRect(
+                    dockLeft + bottomWidth + metrics.splitterSize,
+                    bottomY,
+                    available - bottomWidth,
+                    bottomHeight,
+                ),
                 metrics,
                 splitterAtRight = false,
             )
@@ -272,8 +300,8 @@ object WorkbenchLayout {
         metrics: WorkbenchMetrics,
     ) {
         if (stack.isEmpty() || width <= 0) return
-        if (stack.size == 1) {
-            val (zone, _) = stack.single()
+        if (stack.size == 1 || height <= metrics.splitterSize + 1) {
+            val (zone, _) = stack.first()
             zones[zone] = zoneRects(
                 WorkbenchRect(x, top, width, height),
                 metrics,
@@ -284,11 +312,9 @@ object WorkbenchLayout {
         val (firstZone, first) = stack[0]
         val (secondZone, _) = stack[1]
         val available = (height - metrics.splitterSize).coerceAtLeast(2)
-        val firstHeight = if (first.maximized) available else
-            (available * first.fraction).toInt().coerceIn(
-                metrics.minBottomHeight,
-                (available - metrics.minBottomHeight).coerceAtLeast(metrics.minBottomHeight),
-            )
+        val minimum = minOf(metrics.minBottomHeight, available / 2)
+        val firstHeight =
+            (available * first.fraction).toInt().coerceIn(minimum, available - minimum)
         zones[firstZone] = zoneRects(
             WorkbenchRect(x, top, width, firstHeight),
             metrics,
@@ -319,7 +345,7 @@ object WorkbenchLayout {
                 rect.x,
                 rect.y + headerHeight,
                 rect.width,
-                (rect.height - headerHeight).coerceAtLeast(1),
+                rect.height - headerHeight,
             ),
             splitter = if (splitterAtRight) {
                 WorkbenchRect(rect.right, rect.y, metrics.splitterSize, rect.height)
@@ -327,27 +353,6 @@ object WorkbenchLayout {
                 null
             },
         )
-    }
-
-    private fun resolveWidth(layout: ZoneLayout, safeWidth: Int, metrics: WorkbenchMetrics): Int {
-        val available = (safeWidth - metrics.iconStripeWidth * 2).coerceAtLeast(1)
-        val target = if (layout.maximized) {
-            available * ZoneLayout.MAXIMIZED_FRACTION
-        } else {
-            available * layout.fraction
-        }
-        val minimum = minOf(metrics.minSideWidth, available / 2)
-        val maximum = (available * 0.6).coerceAtLeast(minimum.toDouble()).toInt()
-        return target.toInt().coerceIn(minimum, maximum)
-    }
-
-    private fun resolveBottomWidth(
-        layout: ZoneLayout,
-        safeWidth: Int,
-        metrics: WorkbenchMetrics
-    ): Int {
-        val available = (safeWidth - metrics.iconStripeWidth * 2).coerceAtLeast(2)
-        return (available * layout.fraction).toInt().coerceIn(1, available - 1)
     }
 
     private fun resolveBottomHeight(
@@ -362,7 +367,7 @@ object WorkbenchLayout {
         }
         return target.toInt().coerceIn(
             metrics.minBottomHeight,
-            (contentHeight - metrics.minEditorHeight).coerceAtLeast(metrics.minBottomHeight),
+            contentHeight - metrics.minEditorHeight - metrics.splitterSize,
         )
     }
 

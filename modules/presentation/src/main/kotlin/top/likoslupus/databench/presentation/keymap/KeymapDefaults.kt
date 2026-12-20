@@ -6,10 +6,18 @@ import top.likoslupus.databench.presentation.action.ActionIds
 object KeymapDefaults {
 
     val bindings: Map<ActionId, KeyGesture> = linkedMapOf(
+        ActionIds.DOCUMENTATION to chord(KeyToken.Q, ctrl = true),
+        ActionIds.INLINE_FUNCTION to chord(KeyToken.N, ctrl = true, alt = true),
+        ActionIds.CALL_HIERARCHY to chord(KeyToken.H, ctrl = true, alt = true),
+        ActionIds.GO_TO_SYMBOL to chord(KeyToken.N, ctrl = true, alt = true, shift = true),
+        ActionIds.BOOKMARKS to chord(KeyToken.F11, shift = true),
         ActionIds.NAVIGATION_SEARCH_EVERYWHERE to doubleTap(KeyToken.SHIFT),
         ActionIds.NAVIGATION_FIND_ACTION to chord(KeyToken.A, ctrl = true, shift = true),
         ActionIds.NAVIGATION_GO_TO_FILE to chord(KeyToken.N, ctrl = true, shift = true),
         ActionIds.NAVIGATION_RECENT_FILES to chord(KeyToken.E, ctrl = true),
+        ActionIds.NAVIGATION_BACK to chord(KeyToken.LEFT, ctrl = true, alt = true),
+        ActionIds.NAVIGATION_FORWARD to chord(KeyToken.RIGHT, ctrl = true, alt = true),
+        ActionIds.NAVIGATION_SHOW_USAGES to chord(KeyToken.F7, ctrl = true, alt = true),
         ActionIds.NAVIGATION_GO_TO_DEFINITION to chord(KeyToken.B, ctrl = true),
         ActionIds.NAVIGATION_FIND_USAGES to chord(KeyToken.F7, alt = true),
         ActionIds.NAVIGATION_NEXT_PROBLEM to chord(KeyToken.F2),
@@ -20,13 +28,19 @@ object KeymapDefaults {
         ActionIds.TOOLWINDOW_DATAPACK to chord(KeyToken.DIGIT_3, alt = true),
         ActionIds.TOOLWINDOW_PROBLEMS to chord(KeyToken.DIGIT_4, alt = true),
         ActionIds.TOOLWINDOW_RUN to chord(KeyToken.DIGIT_5, alt = true),
-        ActionIds.TOOLWINDOW_OUTPUT to chord(KeyToken.DIGIT_6, alt = true),
+        ActionIds.CONSOLE to chord(KeyToken.DIGIT_6, alt = true),
         ActionIds.TOOLWINDOW_SEARCH_RESULTS to chord(KeyToken.DIGIT_7, alt = true),
 
         ActionIds.FILE_SAVE_ALL to chord(KeyToken.S, ctrl = true),
         ActionIds.FILE_RENAME to chord(KeyToken.F6, shift = true),
-        ActionIds.TAB_CLOSE to chord(KeyToken.W, ctrl = true),
-        ActionIds.TAB_CLOSE_ALL to chord(KeyToken.W, ctrl = true, shift = true),
+        ActionIds.TAB_CLOSE to chord(KeyToken.F4, ctrl = true),
+        ActionIds.TAB_CLOSE_ALL to chord(KeyToken.F4, ctrl = true, shift = true),
+        ActionIds.EXTEND_SELECTION to chord(KeyToken.W, ctrl = true),
+        ActionIds.SHRINK_SELECTION to chord(KeyToken.W, ctrl = true, shift = true),
+        ActionIds.SURROUND to chord(KeyToken.T, ctrl = true, alt = true),
+        ActionIds.RECENT_LOCATIONS to chord(KeyToken.E, ctrl = true, shift = true),
+        ActionIds.PREVIOUS_TAB to chord(KeyToken.LEFT, alt = true),
+        ActionIds.NEXT_TAB to chord(KeyToken.RIGHT, alt = true),
 
         ActionIds.EDITOR_UNDO to chord(KeyToken.Z, ctrl = true),
         ActionIds.EDITOR_REDO to chord(KeyToken.Z, ctrl = true, shift = true),
@@ -55,6 +69,7 @@ object KeymapDefaults {
         ActionIds.EDITOR_REFORMAT to chord(KeyToken.L, ctrl = true, alt = true),
         ActionIds.REFACTOR_THIS to chord(KeyToken.T, ctrl = true, alt = true, shift = true),
 
+        ActionIds.ZOOM_RESET to chord(KeyToken.DIGIT_0, ctrl = true),
         ActionIds.VIEW_HIDE_ALL_WINDOWS to chord(KeyToken.F12, ctrl = true, shift = true),
         ActionIds.SETTINGS_OPEN to chord(KeyToken.S, ctrl = true, alt = true),
     )

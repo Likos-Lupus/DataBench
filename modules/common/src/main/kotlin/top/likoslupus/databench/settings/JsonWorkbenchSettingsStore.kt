@@ -1,9 +1,6 @@
 package top.likoslupus.databench.settings
 
-import com.google.gson.JsonArray
-import com.google.gson.JsonNull
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
+import com.google.gson.*
 import top.likoslupus.databench.core.editor.IndentationMode
 import top.likoslupus.databench.presentation.action.ActionId
 import top.likoslupus.databench.presentation.action.ActionRegistry
@@ -53,7 +50,11 @@ class JsonWorkbenchSettingsStore(
 
     private fun encode(settings: WorkbenchSettings): JsonObject {
         val root = JsonObject()
-        root.addProperty("version", 4)
+        root.addProperty("version", 5)
+        root.addProperty("showNotifications", settings.showNotifications)
+        root.add("disabledPlugins", JsonArray().apply {
+            settings.disabledPlugins.sorted().forEach(::add)
+        })
         root.add("layout", encodeLayout(settings.layout))
         root.add("keymap", encodeKeymap(settings.keymap))
         root.add("editor", encodeEditor(settings.editor))
@@ -108,6 +109,12 @@ class JsonWorkbenchSettingsStore(
             addProperty("highlightCurrentLine", editor.highlightCurrentLine)
             addProperty("whitespace", editor.whitespace.name)
             addProperty("autoPair", editor.autoPair)
+            addProperty("softWrap", editor.softWrap)
+            addProperty("fontSize", editor.fontSize)
+            addProperty("showInlayHints", editor.showInlayHints)
+            addProperty("showMacroHints", editor.showMacroHints)
+            addProperty("showCodeVision", editor.showCodeVision)
+            addProperty("completionDelay", editor.completionDelay)
         }
 
     private fun encodeKeymap(keymap: KeymapConfig): JsonObject {
@@ -146,6 +153,9 @@ class JsonWorkbenchSettingsStore(
                         }
                         ?.toMap()
                     ?: defaults.layout.stripeWidths,
+                sideSplitFraction = runCatching {
+                    raw.get("sideSplitFraction")?.asDouble
+                }.getOrNull() ?: defaults.layout.sideSplitFraction,
                 showStripeLabels = raw.get("showStripeLabels")
                         ?.takeIf { it.isJsonPrimitive }
                         ?.asBoolean
@@ -188,6 +198,16 @@ class JsonWorkbenchSettingsStore(
                     ?.asDouble
                 ?: defaults.editorSplitFraction,
             recentFiles = recent,
+            disabledPlugins = (root.get("disabledPlugins") as? JsonArray)
+                    ?.mapNotNull { element ->
+                        if (element is JsonPrimitive && element.isString) element.asString else null
+                    }
+                    ?.toSet()
+                    .orEmpty(),
+            showNotifications = root.get("showNotifications")?.takeIf {
+                it.isJsonPrimitive && it.asJsonPrimitive.isBoolean
+            }
+                    ?.asBoolean ?: defaults.showNotifications,
             uiScale = root.get("uiScale")
                     ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
                     ?.asFloat
@@ -223,6 +243,24 @@ class JsonWorkbenchSettingsStore(
                     ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
                     ?.asBoolean
                 ?: fallback.autoPair,
+            softWrap = raw.get("softWrap")?.takeIf {
+                it.isJsonPrimitive && it.asJsonPrimitive.isBoolean
+            }
+                    ?.asBoolean ?: fallback.softWrap,
+            fontSize = runCatching { raw.get("fontSize")?.asInt }.getOrNull() ?: fallback.fontSize,
+            showInlayHints = raw.get("showInlayHints")?.takeIf {
+                it.isJsonPrimitive && it.asJsonPrimitive.isBoolean
+            }
+                    ?.asBoolean ?: fallback.showInlayHints,
+            showMacroHints = raw.get("showMacroHints")?.takeIf {
+                it.isJsonPrimitive && it.asJsonPrimitive.isBoolean
+            }
+                    ?.asBoolean ?: fallback.showMacroHints,
+            showCodeVision = (raw.get("showCodeVision") ?: raw.get("showGutterNavigation"))
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
+                    ?.asBoolean ?: fallback.showCodeVision,
+            completionDelay = runCatching { raw.get("completionDelay")?.asInt }.getOrNull()
+                ?: fallback.completionDelay,
         ).normalized()
 
     private fun decodeZone(raw: JsonObject?, fallback: ZoneLayout): ZoneLayout {
@@ -260,7 +298,7 @@ class JsonWorkbenchSettingsStore(
         val overrides = LinkedHashMap<ActionId, KeyGesture?>()
         raw.entrySet().forEach { (key, value) ->
             val action = ActionId(key)
-            if (ActionRegistry.get(action) == null) return@forEach
+            if (ActionRegistry.get(action) == null && !key.startsWith("plugin.")) return@forEach
             if (value.isJsonNull) {
                 overrides[action] = null
             } else {

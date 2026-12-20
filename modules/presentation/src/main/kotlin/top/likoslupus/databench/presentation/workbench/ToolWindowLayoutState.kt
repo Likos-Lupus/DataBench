@@ -77,7 +77,7 @@ data class ZoneLayout(
 data class ToolWindowLayoutState(
     val zones: Map<ToolWindowZone, ZoneLayout> = defaultZones(),
     val stripeWidths: Map<ToolWindowAnchor, Int> = emptyMap(),
-    val showStripeLabels: Boolean = true,
+    val showStripeLabels: Boolean = false,
     val navigationBar: NavigationBarPosition = NavigationBarPosition.STATUS,
     val hiddenAll: Boolean = false,
     val sideSplitFraction: Double = 0.55,
@@ -98,6 +98,17 @@ data class ToolWindowLayoutState(
     fun isVisible(id: ToolWindowId): Boolean {
         val key = zoneOf(id) ?: return false
         return !hiddenAll && zone(key).open == id
+    }
+
+    internal fun withConsole(): ToolWindowLayoutState {
+        if (isAssigned(ToolWindowId.CONSOLE)) return this
+        val key = ToolWindowManager.defaultZoneFor(ToolWindowId.CONSOLE)
+        return withZone(key, zone(key).copy(windows = windowsFor(key) + ToolWindowId.CONSOLE))
+    }
+
+    internal fun withoutConsole(): ToolWindowLayoutState {
+        val key = zoneOf(ToolWindowId.CONSOLE) ?: return this
+        return withZone(key, zone(key).copy(windows = windowsFor(key) - ToolWindowId.CONSOLE))
     }
 
     fun isAssigned(id: ToolWindowId): Boolean =
@@ -160,12 +171,11 @@ data class ToolWindowLayoutState(
                     fraction = 0.24,
                 ),
                 ToolWindowZone.BOTTOM_LEFT to ZoneLayout(
-                    windows = listOf(ToolWindowId.PROBLEMS, ToolWindowId.RUN),
+                    windows = listOf(ToolWindowId.PROBLEMS, ToolWindowId.RUN, ToolWindowId.CONSOLE),
                     open = ToolWindowId.PROBLEMS,
                     fraction = 0.28,
                 ),
                 ToolWindowZone.BOTTOM_RIGHT to ZoneLayout(
-                    windows = listOf(ToolWindowId.OUTPUT),
                     open = null,
                     fraction = 0.28,
                 ),

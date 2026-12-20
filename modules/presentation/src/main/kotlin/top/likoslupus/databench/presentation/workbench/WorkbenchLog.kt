@@ -2,6 +2,8 @@ package top.likoslupus.databench.presentation.workbench
 
 import top.likoslupus.databench.core.workspace.model.WorkspaceError
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
+import top.likoslupus.databench.presentation.search.SearchResult
+import top.likoslupus.databench.presentation.search.SearchResultKind
 import top.likoslupus.databench.presentation.state.*
 
 internal fun WorkbenchViewModel.reportProblem(
@@ -9,19 +11,11 @@ internal fun WorkbenchViewModel.reportProblem(
     path: WorkspacePath?,
 ) {
     val message = WorkspaceMessages.error(error)
-    problems += ProblemUiState(
-        id = nextProblemId++,
-        severity = ProblemSeverity.ERROR,
-        message = message.text,
-        detail = message.detail,
-        path = path,
-        source = "Workspace",
-    )
     logOutput(
         "Problems",
         message.text,
         MessageSeverity.ERROR,
-        message.detail,
+        listOfNotNull(path?.toString(), message.detail).joinToString("  ").ifBlank { null },
     )
 }
 
@@ -31,49 +25,49 @@ internal fun WorkbenchViewModel.logOutput(
     severity: MessageSeverity = MessageSeverity.INFO,
     detail: String? = null,
 ) {
-    outputState = outputState.appended(
-        OutputEntryUiState(
-            id = nextOutputId++,
+    val id = nextNotificationId++
+    val background = message.key == "output.databench.workspace.refreshed"
+    if (!background &&
+        category != "Runtime" &&
+        (settings.showNotifications || severity != MessageSeverity.INFO)
+    ) {
+        notificationState = ToastUiState(id, UiMessage(message, severity, detail))
+    }
+    notifications = notifications.appended(
+        NotificationEntry(
+            id = id,
             timestampMillis = System.currentTimeMillis(),
             severity = severity,
             category = category,
             message = message,
             detail = detail,
-        )
+        ),
+        unread = !background,
     )
 }
 
 internal fun WorkbenchViewModel.openProblem(problemId: Long) {
-    val problem = problems.firstOrNull { it.id == problemId }
-        ?: return
-
-    selectedProblemId = problemId
-    val path = problem.path
-    if (path != null) {
-        val document = documents.values.firstOrNull { it.path == path }
-        if (document != null) {
-            addToGroup(document, activeGroup)
-            problem.range?.let { range ->
-                document.sessions[activeGroup]?.controller?.setSelection(range.start, range.end)
-            }
-            emit(WorkbenchEffect.FocusDocument(document.documentId))
-        } else {
-            pendingProblem = problem
-            openFile(path)
-        }
-    }
-    publish()
+    val problem = state.problems.items.firstOrNull { it.id == problemId } ?: return
+    val path = problem.path ?: return
+    intelligence.inspections.select(problem)
+    executeSearchResult(
+        SearchResult(
+            SearchResultKind.FILE,
+            path.toString(),
+            path = path,
+            range = problem.range,
+            contentHash = problem.contentHash,
+        )
+    )
 }
 
 internal fun WorkbenchViewModel.moveProblem(direction: Int) {
-    if (problems.isEmpty())
-        return
-
-    val current = selectedProblemId
-    val index = problems.indexOfFirst { it.id == current }
+    val visible = state.problems.items
+    if (visible.isEmpty()) return
+    val index = visible.indexOfFirst { it.id == state.problems.selectedId }
     val next = when {
-        index < 0 -> if (direction > 0) 0 else problems.lastIndex
-        else -> (index + direction).coerceIn(0, problems.lastIndex)
+        index < 0 -> if (direction > 0) 0 else visible.lastIndex
+        else -> Math.floorMod(index + direction, visible.size)
     }
-    openProblem(problems[next].id)
+    openProblem(visible[next].id)
 }

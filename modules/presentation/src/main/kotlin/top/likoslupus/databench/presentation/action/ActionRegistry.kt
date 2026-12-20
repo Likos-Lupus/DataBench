@@ -20,6 +20,82 @@ object ActionRegistry {
         )
 
     val all: List<DataBenchAction> = listOf(
+        action(ActionIds.ZOOM_IN, "action.databench.view.zoomIn", ActionIcon.EXPAND),
+        action(ActionIds.ZOOM_OUT, "action.databench.view.zoomOut", ActionIcon.COLLAPSE),
+        action(ActionIds.ZOOM_RESET, "action.databench.view.zoomReset", ActionIcon.REFRESH),
+        action(
+            ActionIds.EXTEND_SELECTION,
+            "action.databench.editor.extendSelection",
+            ActionIcon.EXPAND,
+            ActionScope.EDITOR,
+        ),
+        action(
+            ActionIds.SHRINK_SELECTION,
+            "action.databench.editor.shrinkSelection",
+            ActionIcon.COLLAPSE,
+            ActionScope.EDITOR,
+        ),
+        action(
+            ActionIds.SURROUND,
+            "action.databench.editor.surround",
+            ActionIcon.CODE,
+            ActionScope.EDITOR,
+        ),
+        action(
+            ActionIds.RECENT_LOCATIONS,
+            "action.databench.navigation.recentLocations",
+            ActionIcon.RECENT,
+        ),
+        action(ActionIds.FIND_TODOS, "action.databench.navigation.findTodos", ActionIcon.SEARCH),
+        action(ActionIds.PREVIOUS_TAB, "action.databench.tab.previous", ActionIcon.BACK),
+        action(ActionIds.NEXT_TAB, "action.databench.tab.next", ActionIcon.FORWARD),
+        action(
+            ActionIds.RESOURCE_PREVIEW,
+            "action.databench.editor.preview",
+            ActionIcon.STRUCTURE,
+            ActionScope.EDITOR,
+        ),
+        action(ActionIds.RENAME_RESOURCE, "action.databench.refactor.rename", ActionIcon.RENAME),
+        action(ActionIds.MOVE_RESOURCE, "action.databench.refactor.move", ActionIcon.FOLDER),
+        action(
+            ActionIds.EXTRACT_FUNCTION,
+            "action.databench.refactor.extractFunction",
+            ActionIcon.FUNCTION,
+        ),
+        action(ActionIds.SAFE_DELETE, "action.databench.refactor.safeDelete", ActionIcon.DELETE),
+        action(
+            ActionIds.RENAME_NAMESPACE,
+            "action.databench.refactor.renameNamespace",
+            ActionIcon.RENAME,
+        ),
+        action(
+            ActionIds.RENAME_OBJECTIVE,
+            "action.databench.refactor.renameObjective",
+            ActionIcon.RENAME,
+        ),
+        action(
+            ActionIds.DOCUMENTATION,
+            "action.databench.editor.documentation",
+            ActionIcon.INFO,
+            ActionScope.EDITOR,
+        ),
+        action(
+            ActionIds.CALL_HIERARCHY,
+            "action.databench.navigation.callHierarchy",
+            ActionIcon.STRUCTURE,
+        ),
+        action(
+            ActionIds.GO_TO_SYMBOL,
+            "action.databench.navigation.goToSymbol",
+            ActionIcon.FUNCTION,
+        ),
+        action(
+            ActionIds.BOOKMARK,
+            "action.databench.editor.bookmark",
+            ActionIcon.BOOKMARK,
+            ActionScope.EDITOR,
+        ),
+        action(ActionIds.BOOKMARKS, "action.databench.navigation.bookmarks", ActionIcon.BOOKMARK),
         action(
             ActionIds.WORKSPACE_OPEN,
             "action.databench.workspace.open",
@@ -39,12 +115,12 @@ object ActionRegistry {
         action(
             ActionIds.DATAPACK_VALIDATE,
             "action.databench.datapack.validate",
-            ActionIcon.PROBLEM
+            ActionIcon.CHECK,
         ),
         action(
             ActionIds.DATAPACK_RELOAD,
             "action.databench.datapack.reload",
-            ActionIcon.RUN
+            ActionIcon.REFRESH,
         ),
         action(
             ActionIds.DATAPACK_RUN_FUNCTION,
@@ -340,12 +416,23 @@ object ActionRegistry {
         action(
             ActionIds.NAVIGATION_PREVIOUS_PROBLEM,
             "action.databench.navigation.previousProblem",
-            ActionIcon.PROBLEM
+            ActionIcon.PROBLEM,
+        ),
+        action(ActionIds.NAVIGATION_BACK, "action.databench.navigation.back", ActionIcon.BACK),
+        action(
+            ActionIds.NAVIGATION_FORWARD,
+            "action.databench.navigation.forward",
+            ActionIcon.FORWARD,
+        ),
+        action(
+            ActionIds.NAVIGATION_SHOW_USAGES,
+            "action.databench.navigation.showUsages",
+            ActionIcon.USAGES,
         ),
         action(
             ActionIds.NAVIGATION_GO_TO_DEFINITION,
             "action.databench.navigation.goToDefinition",
-            ActionIcon.FILE
+            ActionIcon.DEFINITION,
         ),
         action(
             ActionIds.NAVIGATION_FIND_USAGES,
@@ -378,11 +465,13 @@ object ActionRegistry {
             "action.databench.toolwindow.run",
             ActionIcon.RUN
         ),
-        action(
-            ActionIds.TOOLWINDOW_OUTPUT,
-            "action.databench.toolwindow.output",
-            ActionIcon.OUTPUT
-        ),
+        action(ActionIds.CONSOLE, "action.databench.console", ActionIcon.CONSOLE),
+        action(ActionIds.NOTIFICATIONS, "action.databench.notifications", ActionIcon.BELL),
+        action(ActionIds.CALLERS, "action.databench.navigation.callers", ActionIcon.CALLERS),
+        action(ActionIds.CALLEES, "action.databench.navigation.callees", ActionIcon.CALLEES),
+        action(ActionIds.COPY_RESOURCE, "action.databench.refactor.copy", ActionIcon.FILE),
+        action(ActionIds.INLINE_FUNCTION, "action.databench.refactor.inline", ActionIcon.FUNCTION),
+        action(ActionIds.RENAME_MACRO, "action.databench.refactor.renameMacro", ActionIcon.RENAME),
         action(
             ActionIds.TOOLWINDOW_SEARCH_RESULTS,
             "action.databench.toolwindow.searchResults",
@@ -392,14 +481,14 @@ object ActionRegistry {
         action(
             ActionIds.PROJECT_EXPAND_ALL,
             "action.databench.project.expandAll",
-            ActionIcon.CHEVRON_DOWN,
-            ActionScope.PROJECT
+            ActionIcon.EXPAND,
+            ActionScope.PROJECT,
         ),
         action(
             ActionIds.PROJECT_COLLAPSE_ALL,
             "action.databench.project.collapseAll",
-            ActionIcon.CHEVRON_RIGHT,
-            ActionScope.PROJECT
+            ActionIcon.COLLAPSE,
+            ActionScope.PROJECT,
         ),
 
         action(

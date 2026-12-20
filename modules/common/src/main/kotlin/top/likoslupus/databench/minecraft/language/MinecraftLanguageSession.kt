@@ -1,24 +1,21 @@
 package top.likoslupus.databench.minecraft.language
 
-import top.likoslupus.databench.application.language.AnalyzeDocument
-import top.likoslupus.databench.application.language.LanguageAnalysisCoordinator
-import top.likoslupus.databench.application.language.ProjectIndexRefreshResult
-import top.likoslupus.databench.application.language.RefreshProjectIndex
-import top.likoslupus.databench.application.language.ScanProjectFiles
-import top.likoslupus.databench.application.language.UpdateIndexedDocument
+import top.likoslupus.databench.application.language.*
 import top.likoslupus.databench.application.port.CodecValidationRequest
 import top.likoslupus.databench.application.port.CodecValidationResult
+import top.likoslupus.databench.application.runtime.MinecraftRuntimePort
+import top.likoslupus.databench.application.runtime.RuntimeWorkflow
+import top.likoslupus.databench.application.runtime.ValidateSavedPacks
 import top.likoslupus.databench.core.document.DocumentId
 import top.likoslupus.databench.core.workspace.MinecraftVersionProfile
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
 import top.likoslupus.databench.language.analysis.DocumentAnalyzer
 import top.likoslupus.databench.language.api.AnalysisStamp
 import top.likoslupus.databench.language.api.CancellationSource
-import top.likoslupus.databench.language.api.ParseRequest
 import top.likoslupus.databench.language.document.DataPackFileClassifier
-import top.likoslupus.databench.language.index.IndexUpdateResult
 import top.likoslupus.databench.language.index.ProjectIndex
 import top.likoslupus.databench.language.runtime.RuntimeLanguageSnapshot
+import top.likoslupus.databench.minecraft.runtime.IntegratedRuntimeServer
 import top.likoslupus.databench.presentation.editor.EditorDocumentSession
 import top.likoslupus.databench.workspace.minecraft.WorkspaceHandle
 import java.util.concurrent.CompletionStage
@@ -30,81 +27,61 @@ import java.util.concurrent.CompletionStage
  * Callers may publish immutable results through the existing client executor.
  */
 class MinecraftLanguageSession private constructor(
-    val workspaceGeneration: Long,
+    override val workspaceGeneration: Long,
     private val handle: WorkspaceHandle,
-    private val profile: MinecraftVersionProfile,
-    private val classifier: DataPackFileClassifier,
+    override val profile: MinecraftVersionProfile,
+    override val classifier: DataPackFileClassifier,
     private val runtimeData: MinecraftRuntimeLanguageDataProvider,
     private val codecAdapter: MinecraftCodecValidationAdapter,
-    val index: ProjectIndex,
-    val coordinator: LanguageAnalysisCoordinator,
+    override val index: ProjectIndex,
+    override val coordinator: LanguageAnalysisCoordinator,
     private val refresh: RefreshProjectIndex,
     private val documentVersionProvider: (DocumentId) -> Long?,
     private val cancellation: CancellationSource,
-) : AutoCloseable {
+) : WorkspaceLanguageSession() {
 
-    fun analyzeDocumentSnapshot(
-        documentId: DocumentId?,
-        path: WorkspacePath,
-        version: Long,
-        text: String,
-    ): CompletionStage<IndexUpdateResult> {
-        val stamp = AnalysisStamp.of(
-            text = text,
-            path = path,
-            documentId = documentId,
-            documentVersion = version,
-            workspaceGeneration = workspaceGeneration,
-            runtimeGeneration = runtimeData.current()?.generation,
-            profile = profile,
-        )
-        return coordinator.analyzeAndIndex(
-            ParseRequest(
-                stamp = stamp,
-                descriptor = classifier.classify(path),
-                text = text,
-            )
-        )
-    }
+    override val workspace get() = handle.backend
 
-    fun analyzeDiskText(
-        path: WorkspacePath,
-        text: String,
-    ): CompletionStage<IndexUpdateResult> =
-        analyzeDocumentSnapshot(
-            documentId = null,
-            path = path,
-            version = 0,
-            text = text,
-        )
+    private fun active() =
+        handle.isValid() && !cancellation.isCancelled &&
+                index.snapshot().workspaceGeneration == workspaceGeneration
 
-    fun reindexDiskFile(path: WorkspacePath) {
-        coordinator.cancel(path)
-        handle.backend.read(path)
-            .thenCompose { content -> analyzeDiskText(path, content.text) }
-            .toCompletableFuture()
-            .exceptionally {
-                index.remove(path, workspaceGeneration)
-                null
+    private val validator = ValidateSavedPacks(
+        handle.backend,
+        workspaceGeneration,
+        coordinator,
+        codecAdapter,
+        handle.analysisExecutor,
+        cancellation.token,
+        profile,
+    )
+    private val workflow = RuntimeWorkflow(
+        server = IntegratedRuntimeServer(
+            handle.server,
+            workspaceGeneration,
+            { runtimeData.current()?.generation },
+            profile.minecraftVersion,
+            ::active,
+        ),
+        index = index::snapshot,
+        validateSaved = { pack -> validator.validate(pack, runtimeData.current()) },
+        refreshAfterReload = {
+            runtimeData.invalidate()
+            start().thenApply { result ->
+                when (result) {
+                    is ProjectIndexRefreshResult.Rejected -> error(result.reason)
+                    is ProjectIndexRefreshResult.Completed -> check(
+                        !result.truncated &&
+                                result.scanIssues.isEmpty() &&
+                                result.failures.isEmpty()
+                    ) { "Incomplete index after reload." }
+                }
             }
-    }
+        },
+        isCurrent = ::active,
+    )
 
-    fun forgetPath(path: WorkspacePath) {
-        coordinator.cancel(path)
-        index.remove(path, workspaceGeneration)
-    }
-
-    fun closeEditorDocument(
-        documentId: DocumentId,
-        path: WorkspacePath,
-    ) {
-        coordinator.cancel(documentId)
-        index.remove(path, workspaceGeneration)
-        handle.backend.read(path)
-            .thenCompose { content -> analyzeDiskText(path, content.text) }
-            .toCompletableFuture()
-            .exceptionally { null }
-    }
+    val runtime: MinecraftRuntimePort get() = workflow
 
     fun validateWithCodec(
         path: WorkspacePath,
@@ -131,17 +108,17 @@ class MinecraftLanguageSession private constructor(
 
     fun start(): CompletionStage<ProjectIndexRefreshResult> =
         runtimeData.capture()
-            .thenComposeAsync({ refresh.invoke() }, handle.analysisExecutor)
-            .exceptionally { error ->
-                ProjectIndexRefreshResult.Rejected(
-                    error.message ?: "runtime data capture failed"
-                )
-            }
+                .thenComposeAsync({ refresh.invoke() }, handle.analysisExecutor)
+                .exceptionally { error ->
+                    ProjectIndexRefreshResult.Rejected(
+                        error.message ?: "runtime data capture failed"
+                    )
+                }
 
     fun refreshNow(): CompletionStage<ProjectIndexRefreshResult> =
         refresh.invoke()
 
-    fun runtimeSnapshot(): RuntimeLanguageSnapshot? =
+    override fun runtimeSnapshot(): RuntimeLanguageSnapshot? =
         runtimeData.current()
 
     fun invalidateRuntimeData() {
@@ -164,6 +141,7 @@ class MinecraftLanguageSession private constructor(
 
     override fun close() {
         cancellation.cancel()
+        workflow.close()
         coordinator.close()
         runtimeData.close()
     }
@@ -173,7 +151,7 @@ class MinecraftLanguageSession private constructor(
         fun create(
             handle: WorkspaceHandle,
             workspaceGeneration: Long,
-            profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+            profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
             documentVersionProvider: (DocumentId) -> Long? = { null },
         ): MinecraftLanguageSession {
             val classifier = DataPackFileClassifier()
