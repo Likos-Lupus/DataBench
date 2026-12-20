@@ -25,4 +25,6 @@ data class EditorViewState(
     val primaryColumn: Int,
     val selectionCount: Int,
     val selectionLength: Int,
+    val scrollSegment: Int = 0,
+    val analysis: EditorAnalysis = EditorAnalysis.EMPTY,
 )

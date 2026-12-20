@@ -2,11 +2,12 @@ package top.likoslupus.databench.presentation.editor
 
 import top.likoslupus.databench.core.document.*
 import top.likoslupus.databench.core.editor.*
+import top.likoslupus.databench.core.workspace.model.PackId
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
-import top.likoslupus.databench.language.api.DefaultLexicalHighlighter
-import top.likoslupus.databench.language.api.LanguageId
-import top.likoslupus.databench.language.api.TokenKind
-import top.likoslupus.databench.language.api.TokenSpan
+import top.likoslupus.databench.language.api.*
+import top.likoslupus.databench.language.diagnostics.Diagnostic
+import top.likoslupus.databench.language.index.FileIndexEntry
+import top.likoslupus.databench.language.index.IndexSnapshot
 import top.likoslupus.databench.language.structure.DocumentStructure
 import top.likoslupus.databench.language.structure.StructureAnalyzer
 import top.likoslupus.databench.presentation.settings.EditorSettings
@@ -25,7 +26,14 @@ class EditorViewModel(
         viewKey = group.name,
     )
 
+    var scrollSegment: Int = 0
+
     var scrollLine: Int = 0
+        set(value) {
+            field = value
+            scrollSegment = 0
+        }
+
     var scrollX: Int = 0
 
     var settings: EditorSettings = EditorSettings().normalized()
@@ -60,6 +68,42 @@ class EditorViewModel(
     private val goalVisualX = HashMap<CaretId, Int>()
     private var searchDecorations: List<EditorDecoration> = emptyList()
     private var tokenVersion: Long = -1L
+    private var analysis = EditorAnalysis.EMPTY
+    private var analysisRevision = -1L
+    private var analysisGeneration = -1L
+
+    fun setAnalysis(
+        entry: FileIndexEntry?,
+        index: IndexSnapshot,
+        diagnostics: List<Diagnostic>,
+        enabledPackOrder: List<PackId>? = null,
+    ) {
+        if (index.workspaceGeneration < analysisGeneration ||
+            (index.workspaceGeneration == analysisGeneration && index.revision < analysisRevision)
+        ) return
+        if (entry != null) {
+            if (entry.path != path ||
+                entry.stamp.workspaceGeneration != index.workspaceGeneration ||
+                entry.stamp != index.files[path]?.stamp
+            ) return
+            if (entry.isEditorBacked &&
+                (entry.stamp.documentId != documentId || entry.documentVersion != documentVersion)
+            )
+                return
+            if (entry.contentHash != AnalysisStamp.contentHash(text)) return
+        } else if (index.files.containsKey(path)) return
+        analysisGeneration = index.workspaceGeneration
+        analysisRevision = index.revision
+        analysis = if (entry == null) EditorAnalysis.EMPTY
+        else EditorAnalysis.of(
+            documentVersion,
+            controller.lineIndex(),
+            entry,
+            index,
+            diagnostics,
+            enabledPackOrder,
+        )
+    }
 
     init {
         controller.readOnly = documentSession.readOnly
@@ -77,11 +121,13 @@ class EditorViewModel(
             }
 
             is EditorIntent.SetCaret -> {
+                goalVisualX.clear()
                 controller.setCaret(intent.offset)
                 true
             }
 
             is EditorIntent.SetSelection -> {
+                goalVisualX.clear()
                 controller.setSelection(intent.anchor, intent.caret)
                 true
             }
@@ -195,7 +241,8 @@ class EditorViewModel(
             val visualX = goalVisualX.getOrPut(selection.id) {
                 port.visualX(selection.caret)
             }
-            val target = port.offsetAtVisualX(targetLine, visualX)
+            val target = port.moveVertically(selection.caret, delta, visualX, true)
+                ?: port.offsetAtVisualX(targetLine, visualX)
             if (command.extend) {
                 selection.copy(caret = target)
             } else {
@@ -218,8 +265,10 @@ class EditorViewModel(
         val primary = controller.selection
         val line = index.lineOf(primary.caret)
         val targetLine = line + delta
-        if (targetLine !in 0 until index.lineCount) return false
         val x = port.visualX(primary.caret)
+        val visual = port.moveVertically(primary.caret, delta, x, false)
+        if (visual != null) return controller.addCaretAt(visual)
+        if (targetLine !in 0 until index.lineCount) return false
         return controller.addCaretAt(port.offsetAtVisualX(targetLine, x))
     }
 
@@ -229,7 +278,23 @@ class EditorViewModel(
     }
 
     fun setCaret(offset: Int) {
+        reveal(offset)
+        goalVisualX.clear()
         controller.setCaret(offset)
+    }
+
+    fun reveal(offset: Int) {
+        expandFoldFor(TextRange.caret(offset.coerceIn(0, text.length)))
+    }
+
+    fun selectRectangle(rows: List<Selection>, reversed: Boolean) {
+        if (rows.isEmpty()) return
+        val carets = rows.mapIndexed { index, selection ->
+            CaretSelection(CaretId(index + 1L), selection.anchor, selection.caret)
+        }
+        val primary = if (reversed) carets.first() else carets.last()
+        goalVisualX.clear()
+        controller.setSelections(EditorSelectionSet(carets, primary.id))
     }
 
     fun setSelection(anchor: Int, caret: Int) {
@@ -244,6 +309,7 @@ class EditorViewModel(
     fun updatePath(path: WorkspacePath) {
         if (this.path == path) return
         this.path = path
+        analysis = EditorAnalysis.EMPTY
         language = DefaultLexicalHighlighter.languageFor(path.fileName ?: "")
         tokens.clear()
         tokenVersion = -1L
@@ -276,7 +342,8 @@ class EditorViewModel(
             snapshot = snapshot,
             selections = controller.selections,
             scrollLine = scrollLine,
-            scrollX = scrollX,
+            scrollX = if (settings.softWrap) 0 else scrollX,
+            scrollSegment = if (settings.softWrap) scrollSegment else 0,
             readOnly = documentSession.readOnly,
             language = language,
             settings = settings,
@@ -292,7 +359,24 @@ class EditorViewModel(
             ),
             selectionCount = controller.selections.selections.size,
             selectionLength = controller.selections.totalSelectionLength,
+            analysis = if (analysis.version == snapshot.version) analysis else EditorAnalysis.EMPTY,
         )
+    }
+
+    fun commandLinks(line: Int): List<CommandWikiLink> {
+        if (language != LanguageId.MCFUNCTION) return emptyList()
+        val index = controller.lineIndex()
+        if (line !in 0 until index.lineCount) return emptyList()
+        val source = text
+        CommandWikiLink.continuedLine(source, index, line)?.let { return it }
+        return tokensForLine(line).mapNotNull { CommandWikiLink.from(source, it) }
+    }
+
+    fun commandAt(offset: Int): CommandWikiLink? {
+        if (offset !in 0..text.length) return null
+        return commandLinks(controller.lineIndex().lineOf(offset)).firstOrNull {
+            offset in it.range.start..it.range.end
+        }
     }
 
     fun tokensForLine(line: Int): List<TokenSpan> {
@@ -625,7 +709,6 @@ class EditorViewModel(
         val index = controller.lineIndex()
         val line = index.lineOf(offset)
         val lineStart = index.lineStart(line)
-        val lineText = index.lineText(documentSession.text, line)
         return tokensForLine(line).any {
             if (
                 it.kind != TokenKind.STRING
@@ -640,8 +723,10 @@ class EditorViewModel(
 
                 offset == it.range.end && it.kind != TokenKind.COMMENT -> {
                     val last = it.range.end - 1
-                    it.kind == TokenKind.ESCAPE_SEQUENCE
-                            || (last >= lineStart && documentSession.text[last] != '"')
+                    if (it.kind == TokenKind.ESCAPE_SEQUENCE) return@any true
+                    if (last < lineStart) return@any false
+                    val quote = documentSession.text[last]
+                    quote != '"' && (language != LanguageId.MCFUNCTION || quote != '\'')
                 }
 
                 offset == it.range.end && it.kind == TokenKind.COMMENT -> true

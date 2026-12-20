@@ -12,6 +12,38 @@ data class EditorLineLayout(
 
     val width: Int get() = xAtLogical.lastOrNull() ?: 0
 
+    private var cachedWidth = -1
+    private var wrappedAtWords = false
+    private var cuts = intArrayOf(0)
+
+    internal fun wrapStarts(available: Int, atWords: Boolean = false): IntArray {
+        val limit = available.coerceAtLeast(1)
+        if (limit == cachedWidth && wrappedAtWords == atWords) return cuts
+        cachedWidth = limit
+        wrappedAtWords = atWords
+        if (width <= limit) {
+            cuts = intArrayOf(0)
+            return cuts
+        }
+        val rows = ArrayList<Int>()
+        rows += 0
+        var start = 0
+        var word = 0
+        var column = 0
+        while (column < logical.length) {
+            val next = column + Character.charCount(logical.codePointAt(column))
+            if (column > start && xOf(next) - xOf(start) > limit) {
+                start =
+                    if (atWords && word > start && xOf(next) - xOf(word) <= limit) word else column
+                rows += start
+            }
+            if (atWords && logical[column].isWhitespace()) word = next
+            column = next
+        }
+        cuts = rows.toIntArray()
+        return cuts
+    }
+
     fun xOf(logicalOffset: Int): Int =
         xAtLogical[logicalOffset.coerceIn(0, logical.length)]
 

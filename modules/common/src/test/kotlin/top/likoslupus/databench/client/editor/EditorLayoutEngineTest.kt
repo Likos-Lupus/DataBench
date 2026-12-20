@@ -1,5 +1,6 @@
 package top.likoslupus.databench.client.editor
 
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
@@ -7,6 +8,13 @@ class EditorLayoutEngineTest {
 
     private fun monoWidth(codePoint: Int): Int =
         if (codePoint == ' '.code) 4 else 6
+
+    @Test
+    fun consoleWrapPreservesWordsAndLongTokensWithoutSplittingCodePoints() {
+        val line = EditorLineLayout.build("abc xx😀yyyy", 4, 1) { 1 }
+        assertArrayEquals(intArrayOf(0, 4, 11), line.wrapStarts(6, atWords = true))
+        assertArrayEquals(intArrayOf(0, 6), line.wrapStarts(6))
+    }
 
     @Test
     fun expandsTabsToConfiguredTabStops() {

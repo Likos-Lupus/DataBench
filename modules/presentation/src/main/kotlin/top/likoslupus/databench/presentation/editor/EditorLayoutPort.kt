@@ -13,4 +13,6 @@ interface EditorLayoutPort {
     /** Document offset for a visual x position on a logical line. */
     fun offsetAtVisualX(line: Int, x: Int): Int
 
+    fun moveVertically(offset: Int, rows: Int, x: Int, clamp: Boolean): Int? = null
+
 }

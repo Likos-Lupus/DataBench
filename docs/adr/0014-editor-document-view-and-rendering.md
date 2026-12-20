@@ -121,7 +121,8 @@ forward it to the widget. Ctrl+Y is no longer a redo binding.
 ## P6 follow-up — whole-workbench UI scale
 
 The workbench has an IDE-specific zoom separate from Minecraft's global GUI scale. Its default is
-50%, with 10% steps from 50% to 200% in Settings > Appearance.
+100%, with 10% steps from 50% to 200% in Settings > Appearance. Small windows limit the effective
+scale to keep a usable logical viewport. A saved explicit zoom remains the preference.
 
 `DataBenchScreen` stores the physical GUI dimensions, lays the screen out in a logical viewport
 (`physical / scale`), applies one pose scale for all workbench rendering, and divides pointer
@@ -134,23 +135,30 @@ Vanilla tooltips are rendered after the screen's scaled pose is popped. Tooltip 
 current scale before calling `setTooltipForNextFrame`; without this conversion the tooltip appears
 at the pre-scale position.
 
-The scale is persisted in `WorkbenchSettings` as `uiScale` and saved under settings schema version
+The scale is persisted as `uiScale` in settings version 4. Older settings without an explicit scale
+inherit the default. The Settings dialog stays at native Minecraft GUI scale.
 
-4. Version-2 and version-3 files load with the 50% default. The Settings dialog itself stays at the
-   native Minecraft scale so the zoom control remains usable at small values.
+## Follow-up to P6
 
-## Deferred in P6
+The editor supports independent font sizing, soft wrapping, rectangular selection and an overview
+ruler for diagnostic and search markers. Visual rows and font measurements supply pointer and caret
+geometry. The path bar remains available alongside the Structure window. The original P6
+verification log describes the implementation at that milestone.
 
-- Soft wrap. The current controller's vertical navigation is line-based and the deferred feature
-  needs one visual-row model shared by drawing, hit testing, caret placement and navigation. The
-  setting is not exposed.
-- Font scaling. Minecraft's `Font` does not expose a safe runtime size change; drawing at a fake
-  smaller line height would break metrics. The setting is not exposed.
-- Rectangular selection. It requires a tested visual-column mapping with tabs, CJK and IME; ordinary
-  multi-caret editing is complete instead.
-- Overview ruler/error stripe. Search and fold markers fit the existing viewport, but an extra ruler
-  was not added without diagnostics in P6.
-- Syntax-aware breadcrumbs. P5 path breadcrumbs remain; P7 supplies tree structure.
+## Symbol navigation
+
+The [IntelliJ editor gutter](https://www.jetbrains.com/help/idea/editor-gutter.html)
+associates actions and status with lines. DataBench keeps line numbers, folding and diagnostic
+markers there. Multiple targets can share a line, so Ctrl+click resolves the symbol under the
+pointer using its visible glyphs, including after wrapping. An unresolved reference has no
+hyperlink. An ambiguous reference opens a chooser.
+
+Following [Code Vision and Show Usages](https://www.jetbrains.com/help/idea/find-highlight-usages.html),
+each referenced declaration gets a text count at the end of its line. File-backed resources use
+their first line. Counts come from the semantic index with the current pack order. Clicking a count
+opens up to 100 matches in a popup near the hint. Alt+F7 runs the full project search, which can
+also include text matches. Hints use spare space and leave document offsets, selections and wrapping
+unchanged.
 
 ## Consequences
 
