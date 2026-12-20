@@ -1,13 +1,12 @@
 package top.likoslupus.databench.application.runtime
 
-import top.likoslupus.databench.application.language.LanguageAnalysisCoordinator
-import top.likoslupus.databench.application.language.LanguageAnalysisOutcome
-import top.likoslupus.databench.application.language.ScanProjectFiles
+import top.likoslupus.databench.application.language.*
 import top.likoslupus.databench.application.port.CodecValidationRequest
 import top.likoslupus.databench.application.port.CodecValidationResult
 import top.likoslupus.databench.application.port.MinecraftCodecValidationPort
 import top.likoslupus.databench.application.port.WorkspacePort
 import top.likoslupus.databench.core.workspace.MinecraftVersionProfile
+import top.likoslupus.databench.core.workspace.model.FileContent
 import top.likoslupus.databench.core.workspace.model.PackId
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
 import top.likoslupus.databench.language.analysis.DocumentAnalysis
@@ -46,7 +45,7 @@ class ValidateSavedPacks(
         runtime: RuntimeLanguageSnapshot?,
     ): CompletionStage<ValidationResult> {
         val report = Report(pack)
-        return workspace.listRoot().thenCompose { roots ->
+        val listing = workspace.listRoot().thenApply { roots ->
             val selected = roots.filter { pack == null || it.path.packId == pack }
             check(selected.isNotEmpty()) { "No matching data packs were found." }
             for (entry in selected) {
@@ -62,18 +61,26 @@ class ValidateSavedPacks(
                     "Pack metadata",
                 )
             }
-            ScanProjectFiles(workspace).invoke(cancellation)
-        }.thenCompose { scan ->
+            roots
+        }
+        return ScanProjectFiles(workspace).scan(listing, cancellation).thenCompose { scan ->
             cancellation.throwIfCancelled()
             report.output += scan.issues
             if (scan.truncated) report.output += "Workspace scan stopped at the file limit."
             if (report.output.isNotEmpty()) report.partial = true
-            scan.files.fold(CompletableFuture.completedFuture(Unit)) { stage, file ->
-                stage.thenCompose {
-                    cancellation.throwIfCancelled()
-                    inspectFile(file.path, runtime, report)
-                }
-            }
+            workspace.fileBatches(scan.files)
+                    .fold(CompletableFuture.completedFuture(Unit)) { stage, files ->
+                        stage.thenCompose {
+                            cancellation.throwIfCancelled()
+                            val reads = workspace.readFiles(files.associate { it.path to null })
+                            reads.foldIndexed(CompletableFuture.completedFuture(Unit)) { i, previous, read ->
+                                previous.thenCompose {
+                                    cancellation.throwIfCancelled()
+                                    inspectFile(files[i].path, read, runtime, report)
+                                }
+                            }
+                        }
+                    }
         }.thenApplyAsync(
             {
                 cancellation.throwIfCancelled()
@@ -92,11 +99,13 @@ class ValidateSavedPacks(
 
     private fun inspectFile(
         path: WorkspacePath,
+        read: CompletionStage<FileContent?>,
         runtime: RuntimeLanguageSnapshot?,
         report: Report,
     ): CompletionStage<Unit> =
-        workspace.read(path).thenComposeAsync(
+        read.thenComposeAsync(
             { file ->
+                require(file != null && file.path == path)
                 val stamp = AnalysisStamp.of(
                     file.text,
                     path,

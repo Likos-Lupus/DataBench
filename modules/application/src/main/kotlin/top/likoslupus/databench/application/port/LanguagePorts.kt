@@ -11,6 +11,9 @@ import java.util.concurrent.CompletionStage
 
 interface BrigadierCommandAnalysisPort {
 
+    /** Parsed arguments depend only on command text within one runtime generation. */
+    val reusableByText: Boolean get() = false
+
     fun analyze(request: CommandBatchAnalysisRequest): CompletionStage<CommandBatchAnalysis>
 
 }

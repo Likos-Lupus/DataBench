@@ -233,6 +233,9 @@ class ParseCacheTest {
         assertEquals(2, cache.size())
         analyzer.parse(third)
         assertEquals(2, cache.size())
+
+        val reloaded = first.copy(stamp = first.stamp.copy(runtimeGeneration = 2))
+        assertEquals(reloaded.stamp, analyzer.analyze(reloaded).parse.stamp)
     }
 
     @Test

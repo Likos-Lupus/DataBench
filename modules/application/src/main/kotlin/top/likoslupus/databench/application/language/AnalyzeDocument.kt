@@ -25,6 +25,13 @@ class AnalyzeDocument(
     ): DocumentAnalysis =
         analyzer.analyze(request, commandAnalyses)
 
+    internal fun finish(
+        request: ParseRequest,
+        parse: ParseResult,
+        commandAnalyses: Map<Int, CommandLineAnalysis>,
+    ) =
+        analyzer.analyzeParsed(request, parse, commandAnalyses)
+
     fun classify(path: WorkspacePath) =
         analyzer.classify(path)
 

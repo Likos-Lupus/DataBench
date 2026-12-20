@@ -3,11 +3,14 @@ package top.likoslupus.databench.workspace
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import top.likoslupus.databench.application.language.*
 import top.likoslupus.databench.application.remote.RemoteAudit
 import top.likoslupus.databench.application.remote.RemoteWorkspacePort
 import top.likoslupus.databench.application.remote.RemoteWorkspaceServer
 import top.likoslupus.databench.core.workspace.PathPolicy
 import top.likoslupus.databench.core.workspace.model.*
+import top.likoslupus.databench.language.analysis.DocumentAnalyzer
+import top.likoslupus.databench.language.index.ProjectIndex
 import top.likoslupus.databench.protocol.*
 import java.nio.file.Files
 import java.nio.file.Path
@@ -56,8 +59,89 @@ class RemoteWorkspaceTest {
         return client
     }
 
+    @Test
+    fun batchChecksStampsRetainsPerFileErrorsAndHonorsReadAccess() {
+        val client = connect()
+        client.create(file, "say first".toByteArray()).await()
+        val stamp = client.read(file).await().stamp as FileStamp.Present
+        val second = file.parent()!!.child("second.mcfunction")
+        val missing = file.parent()!!.child("missing.mcfunction")
+        client.create(second, "say changed".toByteArray()).await()
+        access = setOf(RemoteCapability.READ)
+        val targets = linkedMapOf(file to stamp, second to null, missing to null)
+        val before = frames.size
+        val batch = client.readBatch(targets).await()
+        assertEquals(before + 1, frames.size)
+        assertNull(batch.getValue(file).getOrThrow())
+        val changed = requireNotNull(batch.getValue(second).getOrThrow())
+        assertEquals("say changed", changed.text)
+        assertTrue(changed.readOnly)
+        assertTrue(batch.getValue(missing).isFailure)
+        access = emptySet()
+        assertThrows(ExecutionException::class.java) { client.readBatch(targets).await() }
+        client.close()
+        server.close()
+    }
+
     private fun <T> CompletionStage<T>.await(): T =
         toCompletableFuture().get()
+
+    @Test
+    fun refreshBatchesRequestsAndReusesOnlyUnchangedContributions() {
+        val folder = Files.createDirectories(root.resolve(file.parent().toString()))
+        repeat(36) { Files.writeString(folder.resolve("f$it.mcfunction"), "say $it") }
+        val client = connect()
+        val index = ProjectIndex(1)
+        val coordinator = LanguageAnalysisCoordinator(
+            { it.run() }, AnalyzeDocument(DocumentAnalyzer()), UpdateIndexedDocument(index),
+        )
+        val refresh = RefreshProjectIndex(client, ScanProjectFiles(client), coordinator, index)
+        val start = frames.size
+        val first = refresh.invoke().await() as ProjectIndexRefreshResult.Completed
+        assertEquals(36, first.indexedFiles)
+        assertEquals(8, frames.size - start)
+        Files.writeString(folder.resolve("f2.mcfunction"), "say changed")
+        Files.delete(folder.resolve("f3.mcfunction"))
+        val next = refresh.invoke().await() as ProjectIndexRefreshResult.Completed
+        assertEquals(35, next.indexedFiles)
+        val changed = file.parent()!!.child("f2.mcfunction")
+        val kept = file.parent()!!.child("f1.mcfunction")
+        assertSame(first.snapshot.files[kept], next.snapshot.files.getValue(kept))
+        assertNotEquals(
+            first.snapshot.files.getValue(changed).contentHash,
+            next.snapshot.files.getValue(changed).contentHash
+        )
+        assertEquals(36, first.snapshot.files.size)
+        client.close()
+        server.close()
+    }
+
+    @Test
+    fun olderServerFallsBackToSingleReadsAfterFirstUnsupportedBatch() {
+        val local = root.resolve(file.toString())
+        Files.createDirectories(local.parent)
+        Files.writeString(local, "say first")
+        var batchAttempts = 0
+        val assembler = FrameCodec.Assembler()
+        lateinit var client: RemoteWorkspacePort
+        client = RemoteWorkspacePort { bytes ->
+            val transfer = requireNotNull(assembler.receive(bytes))
+            if (WorkspaceCodec.request(transfer.payload).operation == Operation.READ_BATCH) {
+                batchAttempts++
+                val error = WorkspaceCodec.response(RemoteResponse.Failure(RemoteError.UNSUPPORTED))
+                FrameCodec.frames(transfer.id, transfer.session, error).forEach(client::receive)
+            } else {
+                server.receive(operator, bytes, client::receive)
+            }
+        }
+        repeat(2) {
+            val result = client.readBatch(mapOf(file to null)).await()
+            assertEquals("say first", result.getValue(file).getOrThrow()?.text)
+        }
+        assertEquals(1, batchAttempts)
+        client.close()
+        server.close()
+    }
 
     @Test
     fun multiFrameUnicodeWriteReadConflictMoveDeleteReloadAndAudit() {

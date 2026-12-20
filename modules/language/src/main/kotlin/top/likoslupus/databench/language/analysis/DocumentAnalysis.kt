@@ -94,9 +94,15 @@ class DocumentAnalyzer(
     fun analyze(
         request: ParseRequest,
         commandAnalyses: Map<Int, CommandLineAnalysis> = emptyMap(),
+    ): DocumentAnalysis = analyzeParsed(request, parse(request), commandAnalyses)
+
+    fun analyzeParsed(
+        request: ParseRequest,
+        parse: ParseResult,
+        commandAnalyses: Map<Int, CommandLineAnalysis>,
     ): DocumentAnalysis {
         val descriptor = request.descriptor
-        val parse = parse(request)
+        require(parse.stamp == request.stamp && parse.descriptor == descriptor)
 
         var schemaViolations: List<SchemaViolation> = emptyList()
         var declarations: List<SymbolDeclaration> = emptyList()

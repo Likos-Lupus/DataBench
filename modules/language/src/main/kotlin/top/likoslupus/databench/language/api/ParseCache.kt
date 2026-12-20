@@ -63,7 +63,10 @@ class ParseCache(
     fun get(request: ParseRequest): ParseResult? =
         when {
             request.cancellation.isCancellationRequested() -> cancelled(request)
-            else -> entries[ParseCacheKey.of(request)]?.result
+            else -> entries[ParseCacheKey.of(request)]?.result?.takeIf {
+                it.stamp == request.stamp &&
+                        it.descriptor == request.descriptor
+            }
         }
 
     @Synchronized

@@ -27,6 +27,8 @@ class MinecraftBrigadierCommandAdapter(
     private val server: IntegratedServer,
 ) : BrigadierCommandAnalysisPort {
 
+    override val reusableByText = true
+
     override fun analyze(request: CommandBatchAnalysisRequest): CompletionStage<CommandBatchAnalysis> {
         if (!server.isRunning || server.isStopped) {
             return CompletableFuture.completedFuture(

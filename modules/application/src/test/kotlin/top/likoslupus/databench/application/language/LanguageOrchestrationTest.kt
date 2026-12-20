@@ -10,30 +10,17 @@ import top.likoslupus.databench.core.document.TextRange
 import top.likoslupus.databench.core.workspace.MinecraftVersionProfile
 import top.likoslupus.databench.core.workspace.model.*
 import top.likoslupus.databench.language.analysis.DocumentAnalyzer
-import top.likoslupus.databench.language.api.AnalysisStamp
-import top.likoslupus.databench.language.api.CancellationSource
-import top.likoslupus.databench.language.api.ParseRequest
-import top.likoslupus.databench.language.api.ParseResult
+import top.likoslupus.databench.language.api.*
 import top.likoslupus.databench.language.document.DataPackFileClassifier
 import top.likoslupus.databench.language.index.IndexStatus
 import top.likoslupus.databench.language.index.IndexUpdateResult
 import top.likoslupus.databench.language.index.ProjectIndex
-import top.likoslupus.databench.language.mcfunction.CommandArgumentAnalysis
-import top.likoslupus.databench.language.mcfunction.CommandArgumentKind
-import top.likoslupus.databench.language.mcfunction.CommandArgumentRole
-import top.likoslupus.databench.language.mcfunction.CommandBatchAnalysis
-import top.likoslupus.databench.language.mcfunction.CommandBatchAnalysisRequest
-import top.likoslupus.databench.language.mcfunction.CommandLineAnalysis
+import top.likoslupus.databench.language.mcfunction.*
 import top.likoslupus.databench.language.runtime.CommandTreeSnapshot
 import top.likoslupus.databench.language.runtime.EnabledPackSnapshot
 import top.likoslupus.databench.language.runtime.RuntimeLanguageSnapshot
 import top.likoslupus.databench.language.runtime.RuntimePackSnapshot
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionStage
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.*
 
 class FakeWorkspacePort(
     private val files: Map<String, String>,
@@ -168,6 +155,37 @@ class RefreshProjectIndexTest {
         val result = await(fixture.refresh.invoke()) as ProjectIndexRefreshResult.Completed
         assertEquals(stamp.contentHash, result.snapshot.files.getValue(path).contentHash)
         assertEquals(true, result.snapshot.files.getValue(path).isEditorBacked)
+    }
+
+    @Test
+    fun aLateReadFromAnOlderRefreshCannotReplaceThePublishedSnapshot() {
+        val name = "pack/data/demo/function/main.mcfunction"
+        val path = WorkspacePath.parseFull(name)!!
+        val disk = FakeWorkspacePort(mapOf(name to "say current"))
+        val blocked = CompletableFuture<FileContent>()
+        val port = object : WorkspacePort by disk {
+            var first = true
+            override fun read(path: WorkspacePath): CompletionStage<FileContent> {
+                if (!first) return disk.read(path)
+                first = false
+                return blocked
+            }
+        }
+        val index = ProjectIndex(1)
+        val coordinator = LanguageAnalysisCoordinator(
+            { it.run() }, AnalyzeDocument(DocumentAnalyzer()), UpdateIndexedDocument(index),
+        )
+        val refresh = RefreshProjectIndex(port, ScanProjectFiles(port), coordinator, index)
+        val old = refresh.invoke()
+        val current = await(refresh.invoke()) as ProjectIndexRefreshResult.Completed
+        blocked.complete(await(disk.read(path)).copy(text = "say stale"))
+        assertTrue(await(old) is ProjectIndexRefreshResult.Rejected)
+        assertSame(current.snapshot, index.snapshot())
+        assertEquals(IndexStatus.READY, index.snapshot().status)
+        assertEquals(
+            AnalysisStamp.contentHash("say current"),
+            index.snapshot().files.getValue(path).contentHash
+        )
     }
 
     @Test
@@ -533,6 +551,44 @@ class CommandAnalysisCoordinatorTest {
     }
 
     @Test
+    fun parseOnceAndReuseRelativeCommandArgumentsUntilRuntimeChanges() {
+        var parses = 0
+        val registry = ParserRegistry(ParserRegistry.standard().all().map { parser ->
+            object : DocumentParser by parser {
+                override fun parse(request: ParseRequest): ParseResult {
+                    parses++
+                    return parser.parse(request)
+                }
+            }
+        })
+        val port = FakeCommandPort()
+        val index = ProjectIndex(1)
+        val coordinator = LanguageAnalysisCoordinator(
+            { it.run() },
+            AnalyzeDocument(DocumentAnalyzer(parsers = registry)),
+            UpdateIndexedDocument(index),
+            port,
+        )
+        val path = path("data/demo/function/main.mcfunction")
+        fun update(version: Long, runtime: Long, text: String) {
+            val input = request(path, text)
+            val stamp = input.stamp.copy(documentVersion = version, runtimeGeneration = runtime)
+            assertTrue(await(coordinator.analyzeAndIndex(input.copy(stamp = stamp))) is IndexUpdateResult.Applied)
+        }
+        update(1, 1, "function demo:foo\nfunction demo:foo")
+        assertEquals(1, parses)
+        assertEquals(1, port.lines)
+        val edited = "say longer\nfunction demo:foo"
+        update(2, 1, edited)
+        assertEquals(2, port.lines)
+        val reference = index.snapshot().referencesByFile.getValue(path).single()
+        assertEquals(edited.indexOf("demo:foo"), reference.range.start)
+        update(3, 2, edited)
+        assertEquals(4, port.lines)
+        assertEquals(3, parses)
+    }
+
+    @Test
     fun macroPlaceholderLinesAreNotSentToBrigadier() {
         val port = FakeCommandPort()
         val index = ProjectIndex(initialWorkspaceGeneration = 1)
@@ -548,6 +604,33 @@ class CommandAnalysisCoordinatorTest {
         )
         assertTrue(result is IndexUpdateResult.Applied)
         assertEquals(0, port.batches)
+    }
+
+    @Test
+    fun transientAdapterFailureIsRetriedForTheSameCommand() {
+        val delegate = FakeCommandPort()
+        var attempts = 0
+        val port = object : BrigadierCommandAnalysisPort {
+            override val reusableByText = true
+            override fun analyze(request: CommandBatchAnalysisRequest): CompletionStage<CommandBatchAnalysis> =
+                if (attempts++ == 0) CompletableFuture.failedFuture(IllegalStateException("temporarily unavailable"))
+                else delegate.analyze(request)
+        }
+        val index = ProjectIndex(1)
+        val coordinator = LanguageAnalysisCoordinator(
+            { it.run() }, AnalyzeDocument(analyzer), UpdateIndexedDocument(index), port,
+        )
+        val file = path("data/demo/function/retry.mcfunction")
+        val input = request(file, "function demo:retry")
+        repeat(3) {
+            val stamp = input.stamp.copy(documentVersion = it.toLong(), runtimeGeneration = 1)
+            assertTrue(await(coordinator.analyzeAndIndex(input.copy(stamp = stamp))) is IndexUpdateResult.Applied)
+        }
+        assertEquals(2, attempts)
+        assertEquals(
+            "demo:retry",
+            index.snapshot().referencesByFile.getValue(file).single().targetText
+        )
     }
 
     @Test
@@ -574,6 +657,8 @@ class CommandAnalysisCoordinatorTest {
 
     private class FakeCommandPort : BrigadierCommandAnalysisPort {
 
+        override val reusableByText = true
+        var lines = 0
         var batches: Int = 0
             private set
 
@@ -581,6 +666,7 @@ class CommandAnalysisCoordinatorTest {
             request: CommandBatchAnalysisRequest
         ): CompletionStage<CommandBatchAnalysis> {
             batches++
+            lines += request.lines.size
             return CompletableFuture.completedFuture(
                 CommandBatchAnalysis(
                     request.lines.map { line ->

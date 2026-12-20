@@ -37,7 +37,7 @@ sealed interface LanguageAnalysisOutcome {
  * the current document, workspace and runtime generations.
  */
 class LanguageAnalysisCoordinator(
-    private val executor: Executor,
+    internal val executor: Executor,
     private val analyzeDocument: AnalyzeDocument,
     private val updateIndexedDocument: UpdateIndexedDocument,
     private val commandPort: BrigadierCommandAnalysisPort? = null,
@@ -48,6 +48,9 @@ class LanguageAnalysisCoordinator(
 
     private val cancellations = java.util.concurrent.ConcurrentHashMap<String, CancellationSource>()
     private val closed = AtomicBoolean(false)
+    private val commands = CommandAnalysisCache()
+
+    internal val usesCommandAdapter get() = commandPort != null
 
     fun analyze(request: ParseRequest): CompletionStage<LanguageAnalysisOutcome> {
         if (closed.get()) {
@@ -71,7 +74,7 @@ class LanguageAnalysisCoordinator(
         val effectiveRequest = request.copy(cancellation = combined)
 
         val stage = submit(effectiveRequest) {
-            run(effectiveRequest, source.token)
+            run(effectiveRequest)
         }
         stage.whenComplete { _, _ -> cancellations.remove(key, source) }
         return stage
@@ -124,6 +127,7 @@ class LanguageAnalysisCoordinator(
     fun close() {
         closed.set(true)
         cancelAll()
+        commands.clear()
     }
 
     fun isClosed(): Boolean =
@@ -134,7 +138,6 @@ class LanguageAnalysisCoordinator(
 
     private fun run(
         request: ParseRequest,
-        token: CancellationToken,
     ): CompletionStage<LanguageAnalysisOutcome> {
         if (!isCurrent(request.stamp)) {
             return CompletableFuture.completedFuture(
@@ -157,18 +160,18 @@ class LanguageAnalysisCoordinator(
         }
 
         if (parse !is ParseResult.Parsed) {
-            return CompletableFuture.completedFuture(finish(request, emptyMap()))
+            return CompletableFuture.completedFuture(finish(request, parse, emptyMap()))
         }
 
         val syntax = (parse.document as? ParsedDocument.McFunction)?.syntax
-            ?: return CompletableFuture.completedFuture(finish(request, emptyMap()))
+            ?: return CompletableFuture.completedFuture(finish(request, parse, emptyMap()))
         if (commandPort == null) {
-            return CompletableFuture.completedFuture(finish(request, emptyMap()))
+            return CompletableFuture.completedFuture(finish(request, parse, emptyMap()))
         }
 
         val candidates = commandCandidates(syntax)
         if (candidates.isEmpty()) {
-            return CompletableFuture.completedFuture(finish(request, emptyMap()))
+            return CompletableFuture.completedFuture(finish(request, parse, emptyMap()))
         }
 
         val limited = candidates.take(maxCommandsPerDocument)
@@ -180,15 +183,34 @@ class LanguageAnalysisCoordinator(
             )
         }
 
-        return analyzeBatches(limited, request.cancellation)
-                .thenApplyAsync({ batchAnalyses ->
-                    analyses.putAll(batchAnalyses)
-                    finish(request, analyses)
-                }, executor)
+        val cacheable = commandPort.reusableByText && request.stamp.runtimeGeneration != null
+        val pending = if (cacheable) commands.missing(request.stamp, limited, analyses) else limited
+        if (pending.isEmpty()) return CompletableFuture.completedFuture(
+            finish(
+                request,
+                parse,
+                analyses
+            )
+        )
+        return analyzeBatches(pending, request.cancellation).thenApplyAsync({ results ->
+            if (cacheable) {
+                val byText = pending.associate { it.text to results[it.lineNumber] }
+                for ((lineNumber, text) in limited) {
+                    byText[text]?.let { analyses[lineNumber] = it }
+                }
+                if (!request.cancellation.isCancellationRequested() && isCurrent(request.stamp)) {
+                    commands.store(request.stamp, byText)
+                }
+            } else {
+                analyses.putAll(results)
+            }
+            finish(request, parse, analyses)
+        }, executor)
     }
 
     private fun finish(
         request: ParseRequest,
+        parse: ParseResult,
         analyses: Map<Int, CommandLineAnalysis>,
     ): LanguageAnalysisOutcome {
         if (!isCurrent(request.stamp)) {
@@ -196,7 +218,8 @@ class LanguageAnalysisCoordinator(
         }
 
         return try {
-            val analysis = analyzeDocument.invoke(request, analyses)
+            request.cancellation.throwIfCancelled()
+            val analysis = analyzeDocument.finish(request, parse, analyses)
             if (!isCurrent(request.stamp)) {
                 LanguageAnalysisOutcome.Rejected(request.stamp, "analysis result is stale")
             } else {
@@ -227,54 +250,34 @@ class LanguageAnalysisCoordinator(
         lines: List<CommandSourceLine>,
         cancellation: CancellationToken,
     ): CompletionStage<Map<Int, CommandLineAnalysis>> {
-        var stage: CompletionStage<Map<Int, CommandLineAnalysis>> =
-            CompletableFuture.completedFuture(emptyMap())
-        lines.chunked(maxCommandBatchSize).forEach { chunk ->
-            stage = stage.thenCompose { accumulated ->
+        val port = requireNotNull(commandPort)
+        val results = LinkedHashMap<Int, CommandLineAnalysis>(lines.size)
+        var stage: CompletionStage<Unit> = CompletableFuture.completedFuture(Unit)
+        for (chunk in lines.chunked(maxCommandBatchSize)) {
+            stage = stage.thenCompose {
                 if (cancellation.isCancellationRequested() || closed.get()) {
-                    val withCancelled = LinkedHashMap(accumulated)
-                    chunk.forEach { line ->
-                        withCancelled[line.lineNumber] = CommandLineAnalysis.Unavailable("cancelled")
-                    }
-                    CompletableFuture.completedFuture(withCancelled)
-                } else {
-                    val port = commandPort
-                    if (port == null) {
-                        val next = LinkedHashMap(accumulated)
-                        chunk.forEach { line ->
-                            next[line.lineNumber] = CommandLineAnalysis.Unavailable(
-                                "command analysis port is unavailable"
-                            )
-                        }
-                        return@thenCompose CompletableFuture.completedFuture(next)
-                    }
-                    port.analyze(CommandBatchAnalysisRequest(chunk, cancellation))
-                            .handle { batch, error ->
-                                val next = LinkedHashMap(accumulated)
-                                if (error != null) {
-                                    chunk.forEach { line ->
-                                        next[line.lineNumber] = CommandLineAnalysis.Unavailable(
-                                            error.cause?.message ?: error.message
-                                            ?: "command analysis failed"
-                                        )
-                                    }
-                                } else if (batch == null || batch.analyses.size != chunk.size) {
-                                    chunk.forEach { line ->
-                                        next[line.lineNumber] = CommandLineAnalysis.Unavailable(
-                                            "command adapter returned a malformed batch"
-                                        )
-                                    }
-                                } else {
-                                    chunk.forEachIndexed { index, line ->
-                                        next[line.lineNumber] = batch.analyses[index]
-                                    }
-                                }
-                                next
-                            }
+                    return@thenCompose CompletableFuture.completedFuture(Unit)
                 }
+                port.analyze(CommandBatchAnalysisRequest(chunk, cancellation))
+                        .handle { batch, error ->
+                            val failure = when {
+                                error != null -> error.cause?.message ?: error.message
+                                ?: "command analysis failed"
+
+                                batch == null || batch.analyses.size != chunk.size ->
+                                    "command adapter returned a malformed batch"
+
+                                else -> null
+                            }
+                            chunk.forEachIndexed { index, line ->
+                                results[line.lineNumber] =
+                                    if (failure == null) batch.analyses[index]
+                                    else CommandLineAnalysis.Unavailable(failure)
+                            }
+                        }
             }
         }
-        return stage
+        return stage.thenApply { results }
     }
 
     private fun submit(
