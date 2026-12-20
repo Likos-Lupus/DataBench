@@ -7,7 +7,11 @@ plugins {
 
 val modId = providers.gradleProperty("mod_id").get()
 val modVersion = providers.gradleProperty("mod_version").get()
-val minecraftVersion = libs.versions.minecraft.get()
+val minecraftVersion = project.name.substringBeforeLast('-')
+val is262 = minecraftVersion == libs.versions.minecraft262.get()
+require(is262 || minecraftVersion == libs.versions.minecraft.get()) {
+    "Unsupported Minecraft target: $minecraftVersion"
+}
 val javaVersion = libs.versions.java.get().toInt()
 val bundledModules = listOf(
     ":modules:core",
@@ -35,11 +39,11 @@ configurations.matching { it.name == "developmentNeoForge" }.configureEach {
 
 // Architectury Loom creates `neoForge` lazily. Attach the loader dependency as soon as it appears.
 val dependencyHandler = dependencies
-val neoForgeDependency = libs.neoforge.loader.get()
+val neoForgeVersion = if (is262) libs.versions.neoforge262.get() else libs.versions.neoforge.get()
 configurations.matching { it.name == "neoForge" }.configureEach {
     dependencyHandler.add(
         name,
-        "${neoForgeDependency.module}:${neoForgeDependency.versionConstraint.requiredVersion}"
+        "net.neoforged:neoforge:$neoForgeVersion"
     )
 }
 
@@ -106,11 +110,15 @@ tasks.named<ProcessResources>("processResources") {
     val props = mapOf(
         "version" to project.version.toString(),
         "minecraft_version" to minecraftVersion,
-        "neoforge_version" to libs.versions.neoforge.get(),
+        "neoforge_version" to neoForgeVersion,
         "kotlinforforge_version" to libs.versions.kotlinforforge.get(),
     )
 
     inputs.properties(props)
+    from(rootProject.file("platform/databench-minecraft.txt"))
+    filesMatching("databench-minecraft.txt") {
+        expand(props)
+    }
     filesMatching("META-INF/neoforge.mods.toml") {
         expand(props)
     }

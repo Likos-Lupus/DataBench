@@ -75,7 +75,7 @@ jobs:
       - run: ./gradlew checkArchitecture --no-daemon --stacktrace
 
   build:
-    name: Fabric and NeoForge builds
+    name: Fabric, NeoForge, Paper and tooling
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -84,4 +84,4 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew chiseledBuild --no-daemon --stacktrace
+      - run: ./gradlew -Ppaper build --no-daemon --stacktrace

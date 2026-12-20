@@ -7,7 +7,12 @@ plugins {
 
 val modId = providers.gradleProperty("mod_id").get()
 val modVersion = providers.gradleProperty("mod_version").get()
-val minecraftVersion = libs.versions.minecraft.get()
+val minecraftVersion = project.name.substringBeforeLast('-')
+val is262 = minecraftVersion == libs.versions.minecraft262.get()
+require(is262 || minecraftVersion == libs.versions.minecraft.get()) {
+    "Unsupported Minecraft target: $minecraftVersion"
+}
+val fabricApi = if (is262) libs.versions.fabric262.get() else libs.versions.fabric.api.get()
 val javaVersion = libs.versions.java.get().toInt()
 val bundledModules = listOf(
     ":modules:core",
@@ -48,7 +53,7 @@ dependencies {
     loomx.applyMojangMappings()
 
     implementation(libs.fabric.loader)
-    implementation(libs.fabric.api)
+    implementation("net.fabricmc.fabric-api:fabric-api:$fabricApi")
     implementation(libs.fabric.language.kotlin)
 
     bundledModules.forEach { path ->
@@ -87,11 +92,15 @@ tasks.named<ProcessResources>("processResources") {
         "version" to project.version.toString(),
         "minecraft_version" to minecraftVersion,
         "loader_version" to libs.versions.fabric.loader.get(),
-        "fabric_version" to libs.versions.fabric.api.get(),
+        "fabric_version" to fabricApi,
         "fabric_language_kotlin_version" to libs.versions.fabric.language.kotlin.get(),
     )
 
     inputs.properties(props)
+    from(rootProject.file("platform/databench-minecraft.txt"))
+    filesMatching("databench-minecraft.txt") {
+        expand(props)
+    }
     filesMatching("fabric.mod.json") {
         expand(props)
     }
