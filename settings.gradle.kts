@@ -80,6 +80,10 @@ include(
     ":modules:tooling",
 )
 
+if (providers.gradleProperty("paper").isPresent) {
+    include(":platform:paper")
+}
+
 stonecutter {
     create(rootProject) {
         version("26.1.2-fabric", "26.1.2").buildscript("build.fabric.gradle.kts")

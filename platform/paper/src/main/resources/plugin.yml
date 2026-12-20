@@ -1,0 +1,15 @@
+name: DataBench
+version: '${version}'
+main: top.likoslupus.databench.paper.DataBenchPlugin
+api-version: '26.1.2'
+description: Serve a permission-checked data pack workspace to connected DataBench clients.
+permissions:
+  databench.read:
+    description: Browse and read files under the level's data pack directory.
+    default: op
+  databench.write:
+    description: Change world data packs, including executable functions. Requires databench.read.
+    default: op
+  databench.reload:
+    description: Reload the server's data packs. Requires databench.read.
+    default: op
