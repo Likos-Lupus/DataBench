@@ -41,7 +41,7 @@ internal class ConsoleOutput(
     private var revision = -1L
     private var bounds = WorkbenchRect(0, 0, 0, 0)
     private val rows = ArrayList<Row>()
-    private var text = ""
+    private val text = StringBuilder()
     private var first = 0
     private var horizontal = 0
     private var widest = 0
@@ -75,7 +75,7 @@ internal class ConsoleOutput(
         val bottom = following
         val resized = bounds.width != rect.width
         bounds = rect
-        if (resized || revision != session.revision) rebuild()
+        if (resized || revision != session.revision) rebuild(resized)
         first = if (bottom) maximum else first.coerceAtMost(maximum)
     }
 
@@ -85,7 +85,7 @@ internal class ConsoleOutput(
         place(bounds)
     }
 
-    private fun rebuild() {
+    private fun rebuild(resized: Boolean) {
         val top = rows.getOrNull(first)
         val previous = cached
         val entries = session.entries
@@ -93,11 +93,18 @@ internal class ConsoleOutput(
                 entries.firstOrNull()?.let {
                     previous[it]?.firstOrNull()
                 } !== rows.firstOrNull()?.line
-        cached = IdentityHashMap()
-        rows.clear()
-        widest = 0
-        val source = StringBuilder()
-        for (entry in entries) {
+        val append = !resized && revision >= 0 && !shifted &&
+                (entries.size - previous.size).toLong() == session.revision - revision
+        val start = if (append) previous.size else 0
+        if (!append) {
+            cached = IdentityHashMap()
+            rows.clear()
+            widest = 0
+            text.clear()
+        }
+        val previousLength = text.length
+        for (entryIndex in start until entries.size) {
+            val entry = entries[entryIndex]
             val lines = previous[entry] ?: entry.text.toComponent().string.lines().map {
                 EditorLineLayout.build(it, 4, metrics.width(" "), metrics::width)
             }
@@ -109,23 +116,28 @@ internal class ConsoleOutput(
                     if (entry.command) ColorTokens.SYNTAX_COMMAND else ColorTokens.CODE
             }
             for (line in lines) {
-                if (rows.isNotEmpty()) source.append('\n')
+                if (rows.isNotEmpty()) text.append('\n')
                 val cuts = line.wrapStarts(if (wrap) available else Int.MAX_VALUE, atWords = true)
                 for (i in cuts.indices) {
                     val until = cuts.getOrNull(i + 1) ?: line.logical.length
                     if (top?.line === line && top.from in cuts[i]..until) first = rows.size
-                    rows += Row(line, source.length, cuts[i], until, color, entry.command)
+                    rows += Row(line, text.length, cuts[i], until, color, entry.command)
                 }
                 widest = maxOf(widest, line.width)
-                source.append(line.logical)
+                text.append(line.logical)
             }
         }
-        text = source.toString()
         if (shifted) {
             resetSelection()
             match = -1
         }
-        if (match < 0 && query.isNotEmpty()) match = text.indexOf(query, ignoreCase = true)
+        if (match < 0 && query.isNotEmpty()) {
+            match = text.indexOf(
+                query,
+                (previousLength - query.length + 1).coerceAtLeast(0),
+                ignoreCase = true
+            )
+        }
         horizontal = horizontal.coerceIn(0, maxHorizontal())
         revision = session.revision
     }

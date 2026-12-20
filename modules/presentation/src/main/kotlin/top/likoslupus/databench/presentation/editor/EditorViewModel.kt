@@ -9,7 +9,6 @@ import top.likoslupus.databench.language.diagnostics.Diagnostic
 import top.likoslupus.databench.language.index.FileIndexEntry
 import top.likoslupus.databench.language.index.IndexSnapshot
 import top.likoslupus.databench.language.structure.DocumentStructure
-import top.likoslupus.databench.language.structure.StructureAnalyzer
 import top.likoslupus.databench.presentation.settings.EditorSettings
 
 class EditorViewModel(
@@ -66,8 +65,10 @@ class EditorViewModel(
     private var structureSuppressed: Boolean = false
     private val tokens = BoundedTokenCache()
     private val goalVisualX = HashMap<CaretId, Int>()
-    private var searchDecorations: List<EditorDecoration> = emptyList()
-    private var tokenVersion: Long = -1L
+
+    private data class SearchKey(val version: Long, val query: String, val options: SearchOptions)
+
+    private var lastSearch: SearchKey? = null
     private var analysis = EditorAnalysis.EMPTY
     private var analysisRevision = -1L
     private var analysisGeneration = -1L
@@ -78,9 +79,6 @@ class EditorViewModel(
         diagnostics: List<Diagnostic>,
         enabledPackOrder: List<PackId>? = null,
     ) {
-        if (index.workspaceGeneration < analysisGeneration ||
-            (index.workspaceGeneration == analysisGeneration && index.revision < analysisRevision)
-        ) return
         if (entry != null) {
             if (entry.path != path ||
                 entry.stamp.workspaceGeneration != index.workspaceGeneration ||
@@ -92,9 +90,7 @@ class EditorViewModel(
                 return
             if (entry.contentHash != AnalysisStamp.contentHash(text)) return
         } else if (index.files.containsKey(path)) return
-        analysisGeneration = index.workspaceGeneration
-        analysisRevision = index.revision
-        analysis = if (entry == null) EditorAnalysis.EMPTY
+        val prepared = if (entry == null) EditorAnalysis.EMPTY
         else EditorAnalysis.of(
             documentVersion,
             controller.lineIndex(),
@@ -103,6 +99,17 @@ class EditorViewModel(
             diagnostics,
             enabledPackOrder,
         )
+        installAnalysis(index, prepared)
+    }
+
+    internal fun installAnalysis(index: IndexSnapshot, prepared: EditorAnalysis) {
+        if (prepared !== EditorAnalysis.EMPTY && prepared.version != documentVersion) return
+        if (index.workspaceGeneration < analysisGeneration ||
+            index.workspaceGeneration == analysisGeneration && index.revision < analysisRevision
+        ) return
+        analysisGeneration = index.workspaceGeneration
+        analysisRevision = index.revision
+        analysis = prepared
     }
 
     init {
@@ -312,7 +319,6 @@ class EditorViewModel(
         analysis = EditorAnalysis.EMPTY
         language = DefaultLexicalHighlighter.languageFor(path.fileName ?: "")
         tokens.clear()
-        tokenVersion = -1L
         structure = null
         structureVersion = -1L
         structureSuppressed = false
@@ -326,9 +332,9 @@ class EditorViewModel(
         val index = controller.lineIndex()
         val primary = controller.selection
         ensureDerived(snapshot.version)
+        if (search.visible && lastSearch?.version != snapshot.version) refreshSearch()
         val brackets = bracketDecorations(primary.caret)
-        val decorations = buildList {
-            addAll(searchDecorations)
+        val overlays = buildList {
             search.activeRange?.let {
                 add(EditorDecoration(EditorDecorationKind.ACTIVE_SEARCH_MATCH, it, "find"))
             }
@@ -349,7 +355,7 @@ class EditorViewModel(
             settings = settings,
             folding = folding,
             search = search,
-            decorations = decorations,
+            decorations = EditorDecorations(search.matches, overlays),
             canUndo = controller.canUndo,
             canRedo = controller.canRedo,
             primaryLine = index.lineOf(primary.caret),
@@ -381,16 +387,10 @@ class EditorViewModel(
 
     fun tokensForLine(line: Int): List<TokenSpan> {
         val snapshot = documentSession.document.snapshot()
-        if (snapshot.version != tokenVersion) {
-            tokens.clear()
-            tokenVersion = snapshot.version
-        }
         val lexer = DefaultLexicalHighlighter.lexerFor(language) ?: return emptyList()
-        return tokens.get(line) {
-            val index = controller.lineIndex()
-            if (line !in 0 until index.lineCount) return@get emptyList()
-            lexer.tokenize(index.lineText(snapshot.text, line), index.lineStart(line))
-        }
+        val index = controller.lineIndex()
+        if (line !in 0 until index.lineCount) return emptyList()
+        return tokens.get(line, index, snapshot, lexer)
     }
 
     fun ensureDerived() {
@@ -403,16 +403,7 @@ class EditorViewModel(
         goalVisualX.clear()
         foldingVersion = -1L
         structureVersion = -1L
-        if (controller.lineIndex().lineCount <= MAX_AUTO_STRUCTURE_LINES) {
-            structureSuppressed = false
-            ensureDerived()
-        } else {
-            structureSuppressed = true
-            structure = DocumentStructure()
-            structureVersion = documentSession.documentVersion
-            folding = EditorFoldingState()
-            foldingVersion = structureVersion
-        }
+        ensureDerived(documentVersion)
         if (search.visible) refreshSearch()
     }
 
@@ -429,13 +420,12 @@ class EditorViewModel(
         scrollLine = 0
         scrollX = 0
         search = EditorSearchState()
-        searchDecorations = emptyList()
+        lastSearch = null
         folding = EditorFoldingState()
         foldingVersion = -1L
         structure = null
         structureVersion = -1L
         tokens.clear()
-        tokenVersion = -1L
     }
 
     fun findNext(): Boolean = navigateMatch(forward = true)
@@ -517,30 +507,38 @@ class EditorViewModel(
             matches = emptyList(),
             activeIndex = -1,
         )
-        searchDecorations = emptyList()
+        lastSearch = null
         return true
     }
 
     fun refreshSearch() {
-        val matches = if (search.query.isEmpty()) {
-            emptyList()
-        } else {
-            TextSearch.findAll(
-                documentSession.text,
-                search.query,
-                SearchOptions(
-                    caseSensitive = search.caseSensitive,
-                    wholeWord = search.wholeWord,
-                ),
+        val key = SearchKey(
+            documentVersion,
+            search.query,
+            SearchOptions(search.caseSensitive, search.wholeWord),
+        )
+        if (key == lastSearch) return
+        val old = lastSearch
+        val change = documentSession.document.lastChange
+        val matches = if (old != null && change != null && old.version + 1 == key.version &&
+            old.query == key.query && old.options == key.options
+        ) {
+            TextSearch.update(
+                text,
+                key.query,
+                key.options,
+                search.matches,
+                change,
+                controller.lineIndex()
             )
+        } else {
+            TextSearch.findAll(text, key.query, key.options)
         }
+        lastSearch = key
         val active = when {
             matches.isEmpty() -> -1
             search.activeIndex in matches.indices -> search.activeIndex
             else -> TextSearch.nextIndex(matches, controller.selection.caret, true) ?: 0
-        }
-        searchDecorations = matches.map {
-            EditorDecoration(EditorDecorationKind.SEARCH_MATCH, it, "find")
         }
         search = search.copy(matches = matches, activeIndex = active)
     }
@@ -550,7 +548,7 @@ class EditorViewModel(
             if (search.visible) refreshSearch()
             return false
         }
-        if (search.matches.isEmpty()) refreshSearch()
+        refreshSearch()
         if (search.matches.isEmpty()) return false
         val matches = search.matches
         val next = if (forward) {
@@ -572,25 +570,24 @@ class EditorViewModel(
 
     private fun replaceCurrent(): Boolean {
         if (documentSession.readOnly) return false
+        refreshSearch()
         val range = search.activeRange ?: return false
         if (!controller.applyBulkEdits(listOf(TextEdit(range, search.replacement)))) {
             return false
         }
         afterMutation()
-        if (search.visible) {
-            refreshSearch()
-            revealActiveMatch()
-        }
+        if (search.visible) revealActiveMatch()
         return true
     }
 
     private fun replaceAll(): Boolean {
-        if (documentSession.readOnly || search.matches.isEmpty()) return false
+        if (documentSession.readOnly) return false
+        refreshSearch()
+        if (search.matches.isEmpty()) return false
         val edits = search.matches.map { TextEdit(it, search.replacement) }
         if (!controller.applyBulkEdits(edits)) return false
-        afterMutation()
         search = search.copy(activeIndex = -1)
-        if (search.visible) refreshSearch()
+        afterMutation()
         return true
     }
 
@@ -653,7 +650,6 @@ class EditorViewModel(
 
     private fun ensureDerived(version: Long) {
         if (version == structureVersion) return
-        if (structureSuppressed) return
         val lineCount = controller.lineIndex().lineCount
         if (lineCount > MAX_STRUCTURE_LINES) {
             structure = DocumentStructure()
@@ -663,8 +659,8 @@ class EditorViewModel(
             foldingVersion = version
             return
         }
-        val text = documentSession.text
-        structure = StructureAnalyzer.analyze(text, language)
+        structureSuppressed = false
+        structure = documentSession.structure.analyze(language)
         structureVersion = version
         rebuildFolds(version)
     }
@@ -741,36 +737,67 @@ class EditorViewModel(
 
     private class BoundedTokenCache {
 
-        private val entries = object : LinkedHashMap<Int, List<TokenSpan>>(
-            64,
-            0.75f,
-            true,
+        private class Entry(
+            var version: Long,
+            val text: String,
+            val start: Int,
+            val spans: List<TokenSpan>,
         ) {
 
-            override fun removeEldestEntry(
-                eldest: MutableMap.MutableEntry<Int, List<TokenSpan>>?,
-            ): Boolean =
-                size > MAX_ENTRIES
-
+            val weight get() = 128L + 2L * text.length + 56L * spans.size
         }
 
-        fun get(line: Int, compute: () -> List<TokenSpan>): List<TokenSpan> =
-            entries.getOrPut(line, compute)
+        private val entries = LinkedHashMap<Int, Entry>(64, 0.75f, true)
+        private var weight = 0L
 
-        fun clear() =
+        fun get(
+            line: Int,
+            index: LineIndex,
+            snapshot: DocumentSnapshot,
+            lexer: LineLexer
+        ): List<TokenSpan> {
+            val old = entries[line]
+            if (old?.version == snapshot.version) return old.spans
+            val start = index.lineStart(line)
+            val length = index.lineContentLength(line)
+            val next = if (old != null && length == old.text.length &&
+                snapshot.text.regionMatches(start, old.text, 0, length)
+            ) {
+                val shift = start - old.start
+                if (shift == 0) {
+                    old.version = snapshot.version
+                    return old.spans
+                }
+                Entry(snapshot.version, old.text, start, old.spans.map {
+                    TokenSpan(TextRange(it.range.start + shift, it.range.end + shift), it.kind)
+                })
+            } else {
+                val text = index.lineText(snapshot.text, line)
+                Entry(snapshot.version, text, start, lexer.tokenize(text, start))
+            }
+            entries[line] = next
+            weight += next.weight - (old?.weight ?: 0)
+            while (entries.size > 1 && (entries.size > MAX_ENTRIES || weight > MAX_BYTES)) {
+                weight -= entries.pollFirstEntry().value.weight
+            }
+            return next.spans
+        }
+
+        fun clear() {
             entries.clear()
+            weight = 0
+        }
 
         private companion object {
 
             const val MAX_ENTRIES = 512
-
+            const val MAX_BYTES = 4L * 1024 * 1024
         }
 
     }
 
     private companion object {
 
-        const val MAX_AUTO_STRUCTURE_LINES = 20_000
         const val MAX_STRUCTURE_LINES = 50_000
 
     }

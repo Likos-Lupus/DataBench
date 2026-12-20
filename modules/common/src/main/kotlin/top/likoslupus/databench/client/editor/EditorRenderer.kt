@@ -178,7 +178,7 @@ class EditorRenderer(
         if (key == viewportKey) visualRows?.let { return it }
         val text = state.snapshot.text
         return VisualRows(key.lines, index, wrapWidth) { line ->
-            layoutEngine.layout(key.version, line, index.lineText(text, line), key.tabWidth)
+            layoutEngine.layout(key.version, line, key.tabWidth) { index.lineText(text, line) }
         }.also {
             viewportKey = key
             visualRows = it
@@ -355,12 +355,9 @@ class EditorRenderer(
                 )
             }
 
-            else -> layoutEngine.layout(
-                state.documentVersion,
-                line,
-                index.lineText(state.snapshot.text, line),
-                state.settings.tabWidth,
-            )
+            else -> layoutEngine.layout(state.documentVersion, line, state.settings.tabWidth) {
+                index.lineText(state.snapshot.text, line)
+            }
         }
 
     fun offsetAtVisualX(
@@ -570,7 +567,6 @@ class EditorRenderer(
         mouseY: Int,
         linkRange: TextRange?,
     ) {
-        val decorationsByLine = indexDecorations(state.decorations, index)
         val caret = state.selections.primary.caret
         val identity = if (state.selections.primary.isEmpty) state.analysis.spans[state.primaryLine]
                 ?.firstOrNull { caret in it.range.start..it.range.end }?.identity else null
@@ -582,6 +578,15 @@ class EditorRenderer(
             val left = textLeft - state.scrollX - row.shift
             val start = lineStart + row.start
             val end = lineStart + row.end
+            val visibleFrom = if (left + layout.xOf(row.start) >= textLeft) row.start else {
+                val offset = layout.offsetAtX(textLeft - left).coerceIn(row.start, row.end)
+                if (offset > row.start) layout.logical.offsetByCodePoints(offset, -1) else offset
+            }
+            val visibleTo = if (left + layout.xOf(row.end) <= textRight) row.end else {
+                val offset = layout.offsetAtX(textRight - left).coerceIn(row.start, row.end)
+                if (offset < row.end) layout.logical.offsetByCodePoints(offset, 1) else offset
+            }
+
             fun fill(range: TextRange, color: Int, eol: Boolean = false) {
                 val from = maxOf(range.start, start)
                 val to = minOf(range.end, end)
@@ -616,16 +621,38 @@ class EditorRenderer(
                 if (!selection.isEmpty)
                     fill(selection.normalizedRange(), ColorTokens.TEXT_SELECTION, true)
             }
-            decorationsByLine[row.line].orEmpty().forEach { decoration ->
-                val color = when (decoration.kind) {
+            state.decorations.forRange(
+                lineStart + visibleFrom,
+                lineStart + visibleTo
+            ) { range, kind ->
+                val color = when (kind) {
                     EditorDecorationKind.SEARCH_MATCH -> ColorTokens.SEARCH_MATCH
                     EditorDecorationKind.ACTIVE_SEARCH_MATCH -> ColorTokens.ACTIVE_SEARCH_MATCH
                     EditorDecorationKind.BRACKET_MATCH -> ColorTokens.BRACKET_MATCH
                 }
-                fill(decoration.range, color)
+                fill(range, color)
             }
-            drawTokenText(extractor, viewModel, row, left, semantic, linkRange)
-            drawWhitespace(extractor, row, state, left, textLeft, textRight, top)
+            drawTokenText(
+                extractor,
+                viewModel,
+                row,
+                left,
+                semantic,
+                linkRange,
+                visibleFrom,
+                visibleTo
+            )
+            drawWhitespace(
+                extractor,
+                row,
+                state,
+                left,
+                textLeft,
+                textRight,
+                top,
+                visibleFrom,
+                visibleTo
+            )
             for (issue in state.analysis.diagnostics[row.line].orEmpty()) {
                 val range = issue.range ?: continue
                 if (range.start >= end && !(row.isLast && range.start == end) ||
@@ -747,22 +774,6 @@ class EditorRenderer(
         )
     }
 
-    private fun indexDecorations(
-        decorations: List<EditorDecoration>,
-        index: LineIndex,
-    ): Map<Int, List<EditorDecoration>> {
-        if (decorations.isEmpty()) return emptyMap()
-        val result = HashMap<Int, MutableList<EditorDecoration>>()
-        decorations.forEach { decoration ->
-            val firstLine = index.lineOf(decoration.range.start)
-            val lastLine = index.lineOf(decoration.range.end)
-            for (line in firstLine..lastLine) {
-                result.getOrPut(line) { ArrayList() } += decoration
-            }
-        }
-        return result
-    }
-
     private fun drawTokenText(
         extractor: GuiGraphicsExtractor,
         viewModel: EditorViewModel,
@@ -770,13 +781,18 @@ class EditorRenderer(
         left: Int,
         spans: List<SemanticSpan>,
         linkRange: TextRange?,
+        from: Int,
+        to: Int,
     ) {
+        if (from >= to) return
         val base = viewModel.controller.lineIndex().lineStart(row.line)
         val tokens = viewModel.tokensForLine(row.line)
-        var token = 0
+        var cursor = base + from
+        val limit = base + to
+        var token = if (from == 0) 0 else tokens.binarySearch {
+            if (it.range.end <= cursor) -1 else 1
+        }.inv()
         var span = 0
-        var cursor = base + row.start
-        val limit = base + row.end
         while (cursor < limit) {
             while (token < tokens.size && tokens[token].range.end <= cursor) token++
             while (span < spans.size && spans[span].range.end <= cursor) span++
@@ -813,7 +829,7 @@ class EditorRenderer(
                 }
             }
             val value = row.layout.displayOf(cursor - base, stop - base)
-            if (value.isNotEmpty() && !value.isBlank()) {
+            if (value.isNotEmpty() && value.isNotBlank()) {
                 extractor.text(
                     font,
                     value,
@@ -835,15 +851,17 @@ class EditorRenderer(
         textLeft: Int,
         textRight: Int,
         top: Int,
+        from: Int,
+        to: Int,
     ) {
         val mode = state.settings.whitespace
         if (mode == WhitespaceDisplay.NONE) return
         val layout = row.layout
         val text = layout.logical
-        var lastContent = text.length - 1
-        while (lastContent >= 0 && text[lastContent].isWhitespace()) lastContent--
-        var index = row.start
-        while (index < row.end) {
+        val lastContent =
+            if (mode == WhitespaceDisplay.TRAILING) layout.lastContent else text.length
+        var index = from
+        while (index < to) {
             val character = text[index]
             if (character == ' ' || character == '\t') {
                 val trailing = index > lastContent

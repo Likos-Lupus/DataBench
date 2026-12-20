@@ -77,36 +77,55 @@ class LineIndex private constructor(
         }
     }
 
+    internal fun adjusted(edit: AppliedEdit): LineIndex? {
+        val line = lineOf(edit.range.start)
+        if (edit.range.end > contentEnds[line] ||
+            '\n' in edit.insertedText || '\r' in edit.insertedText
+        ) return null
+        val shift = edit.insertedText.length - edit.range.length
+        if (shift < 0 && lineContentLength(line) + shift == 0) return null
+        if (shift == 0) return this
+        val newStarts = starts.copyOf()
+        val newEnds = contentEnds.copyOf()
+        newEnds[line] += shift
+        for (i in line + 1 until lineCount) {
+            newStarts[i] += shift
+            newEnds[i] += shift
+        }
+        return LineIndex(newStarts, newEnds, length + shift, preferredEol)
+    }
+
     companion object {
 
         fun of(text: String): LineIndex {
-            val starts = ArrayList<Int>()
-            val contentEnds = ArrayList<Int>()
-            starts += 0
-            var index = 0
-            while (index < text.length) {
-                when (text[index]) {
-                    '\r' -> {
-                        contentEnds += index
-                        index += if (index + 1 < text.length && text[index + 1] == '\n') 2 else 1
-                        starts += index
-                    }
-
-                    '\n' -> {
-                        contentEnds += index
-                        index++
-                        starts += index
-                    }
-
-                    else -> index++
-                }
+            var starts = IntArray((text.length / 40 + 1).coerceAtMost(65536))
+            var ends = IntArray(starts.size)
+            var cr = text.indexOf('\r')
+            var lf = text.indexOf('\n')
+            val eol = when {
+                cr < 0 || lf in 0 until cr -> LineEndings.LF
+                lf == cr + 1 -> LineEndings.CRLF
+                else -> LineEndings.CR
             }
-            contentEnds += text.length
+            var line = 0
+            while (cr >= 0 || lf >= 0) {
+                val end = if (lf < 0 || cr >= 0 && cr < lf) cr else lf
+                val next = if (end == cr && lf == cr + 1) end + 2 else end + 1
+                ends[line++] = end
+                if (line == starts.size) {
+                    starts = starts.copyOf(line * 2)
+                    ends = ends.copyOf(line * 2)
+                }
+                starts[line] = next
+                if (cr == end) cr = text.indexOf('\r', next)
+                if (lf in 0 until next) lf = text.indexOf('\n', next)
+            }
+            ends[line] = text.length
             return LineIndex(
-                starts = starts.toIntArray(),
-                contentEnds = contentEnds.toIntArray(),
-                length = text.length,
-                preferredEol = LineEndings.detect(text),
+                starts.copyOf(line + 1),
+                ends.copyOf(line + 1),
+                text.length,
+                eol
             )
         }
 

@@ -1,5 +1,7 @@
 package top.likoslupus.databench.core.document
 
+data class DocumentChange(val start: Int, val oldEnd: Int, val newEnd: Int)
+
 class EditorDocument(
     initialText: String = "",
     val id: DocumentId = DocumentId.random(),
@@ -13,7 +15,11 @@ class EditorDocument(
     var preferredEol: String = LineEndings.detect(initialText)
         private set
 
-    private var cachedSnapshot: DocumentSnapshot? = null
+    private var cachedSnapshot: DocumentSnapshot? = DocumentSnapshot(0, initialText)
+    private var lines: LineIndex? = null
+
+    var lastChange: DocumentChange? = null
+        private set
 
     init {
         buffer.insert(0, initialText)
@@ -29,10 +35,21 @@ class EditorDocument(
         return DocumentSnapshot(version, buffer.snapshot()).also { cachedSnapshot = it }
     }
 
-    fun replace(range: TextRange, text: String): AppliedEdit {
-        val edit = applyOne(range, text)
+    fun lineIndex(): LineIndex =
+        lines ?: LineIndex.of(snapshot().text).also { lines = it }
+
+    private fun changed(edit: AppliedEdit?) {
         version++
         cachedSnapshot = null
+        lines = if (edit == null) null else lines?.adjusted(edit)
+        lastChange = edit?.let {
+            DocumentChange(it.range.start, it.range.end, it.range.start + it.insertedText.length)
+        }
+    }
+
+    fun replace(range: TextRange, text: String): AppliedEdit {
+        val edit = applyOne(range, text)
+        changed(edit)
         return edit
     }
 
@@ -61,8 +78,7 @@ class EditorDocument(
         val applied = sorted.map { edit ->
             applyOne(edit.range, edit.text)
         }
-        version++
-        cachedSnapshot = null
+        changed(applied.singleOrNull())
         return applied
     }
 
@@ -79,8 +95,7 @@ class EditorDocument(
             }
             applyOne(edit.range, edit.text)
         }
-        version++
-        cachedSnapshot = null
+        changed(applied.singleOrNull())
         return applied
     }
 
@@ -93,8 +108,8 @@ class EditorDocument(
     fun reset(text: String) {
         buffer.clear()
         buffer.insert(0, text)
-        version++
-        cachedSnapshot = null
+        changed(null)
+        cachedSnapshot = DocumentSnapshot(version, text)
         preferredEol = LineEndings.detect(text)
     }
 

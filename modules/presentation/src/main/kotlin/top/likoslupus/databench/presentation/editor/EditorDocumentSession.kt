@@ -5,6 +5,7 @@ import top.likoslupus.databench.core.document.EditorDocument
 import top.likoslupus.databench.core.document.UndoManager
 import top.likoslupus.databench.core.editor.Clipboard
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
+import top.likoslupus.databench.language.structure.StructureAnalyzer
 
 /**
  * Document-scoped editor state: one buffer, one saved baseline, one undo history.
@@ -18,6 +19,8 @@ class EditorDocumentSession(
     baselineText: String = document.snapshot().text,
     var readOnly: Boolean = false,
 ) {
+
+    internal val structure = StructureAnalyzer.Cache(document)
 
     val undoManager: UndoManager = UndoManager()
 

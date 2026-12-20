@@ -3,6 +3,7 @@ package top.likoslupus.databench.core.document
 class GapBuffer(initialCapacity: Int = MIN_CAPACITY) {
 
     private var storage: CharArray
+    private var scratch = CharArray(0)
     private var gapStart = 0
     private var gapEnd: Int
 
@@ -32,11 +33,13 @@ class GapBuffer(initialCapacity: Int = MIN_CAPACITY) {
         if (start == end)
             return ""
 
-        val result = CharArray(end - start)
-        (start until end).forEach { offset ->
-            result[offset - start] = charAt(offset)
-        }
-        return String(result)
+        if (end <= gapStart) return String(storage, start, end - start)
+        if (start >= gapStart) return String(storage, gapEnd + start - gapStart, end - start)
+        val size = end - start
+        if (scratch.size < size) scratch = CharArray(size + minOf(4096, size / 4))
+        storage.copyInto(scratch, 0, start, gapStart)
+        storage.copyInto(scratch, gapStart - start, gapEnd, gapEnd + end - gapStart)
+        return String(scratch, 0, size)
     }
 
     fun insert(offset: Int, text: String) {
@@ -48,7 +51,7 @@ class GapBuffer(initialCapacity: Int = MIN_CAPACITY) {
 
         ensureGap(text.length)
         moveGap(offset)
-        text.toCharArray().copyInto(storage, gapStart)
+        text.toCharArray(storage, gapStart, 0, text.length)
         gapStart += text.length
         length += text.length
     }
@@ -77,26 +80,7 @@ class GapBuffer(initialCapacity: Int = MIN_CAPACITY) {
         length = 0
     }
 
-    fun snapshot(): String {
-        if (length == 0) return ""
-        val result = CharArray(length)
-        System.arraycopy(
-            storage,
-            0,
-            result,
-            0,
-            gapStart
-        )
-        val suffixLength = length - gapStart
-        System.arraycopy(
-            storage,
-            gapEnd,
-            result,
-            gapStart,
-            suffixLength
-        )
-        return String(result)
-    }
+    fun snapshot(): String = substring(0, length)
 
     private fun moveGap(offset: Int) {
         require(offset in 0..length)
@@ -116,7 +100,6 @@ class GapBuffer(initialCapacity: Int = MIN_CAPACITY) {
 
             offset > gapStart -> {
                 val count = offset - gapStart
-                ensureGap(count)
                 System.arraycopy(
                     storage,
                     gapEnd,

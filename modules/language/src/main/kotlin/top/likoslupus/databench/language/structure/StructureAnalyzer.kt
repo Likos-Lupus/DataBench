@@ -1,9 +1,11 @@
 package top.likoslupus.databench.language.structure
 
+import top.likoslupus.databench.core.document.EditorDocument
 import top.likoslupus.databench.core.document.LineIndex
 import top.likoslupus.databench.core.document.TextRange
 import top.likoslupus.databench.language.api.DefaultLexicalHighlighter
 import top.likoslupus.databench.language.api.LanguageId
+import top.likoslupus.databench.language.api.LineLexer
 import top.likoslupus.databench.language.api.TokenKind
 
 data class BracketPair(
@@ -36,41 +38,103 @@ data class DocumentStructure(
 object StructureAnalyzer {
 
     fun analyze(text: String, languageId: LanguageId): DocumentStructure {
-        if (text.isEmpty())
-            return DocumentStructure()
-
-        val lexer = DefaultLexicalHighlighter.lexerFor(languageId)
-            ?: return DocumentStructure()
+        val lexer = DefaultLexicalHighlighter.lexerFor(languageId) ?: return DocumentStructure()
         val index = LineIndex.of(text)
+        return assemble(text, index, Array(index.lineCount) { brackets(text, index, it, lexer) })
+    }
+
+    class Cache(private val document: EditorDocument) {
+
+        private var language: LanguageId? = null
+        private var version = -1L
+        private var previous: LineIndex? = null
+        private var offsets = arrayOfNulls<IntArray>(0)
+        private var structure = DocumentStructure()
+
+        fun analyze(languageId: LanguageId): DocumentStructure {
+            if (version == document.version && language == languageId) return structure
+            val lexer = DefaultLexicalHighlighter.lexerFor(languageId) ?: return DocumentStructure()
+            val text = document.snapshot().text
+            val index = document.lineIndex()
+            val old = previous
+            val change = document.lastChange
+            var first = 0
+            var limit = index.lineCount
+            if (old != null && change != null && version + 1 == document.version &&
+                language == languageId
+            ) {
+                first = old.lineOf(change.start - 1)
+                val oldTail = old.lineOf(change.oldEnd + 1) + 1
+                limit = index.lineCount - (old.lineCount - oldTail)
+                if (old.lineCount != index.lineCount) {
+                    val updated = arrayOfNulls<IntArray>(index.lineCount)
+                    offsets.copyInto(updated, 0, 0, first)
+                    offsets.copyInto(updated, limit, oldTail)
+                    offsets = updated
+                }
+            } else {
+                offsets = arrayOfNulls(index.lineCount)
+            }
+
+            for (line in first until limit) {
+                offsets[line] = brackets(text, index, line, lexer)
+            }
+
+            structure = assemble(text, index, offsets)
+            previous = index
+            language = languageId
+            version = document.version
+            return structure
+        }
+    }
+
+    private fun brackets(text: String, index: LineIndex, line: Int, lexer: LineLexer): IntArray? {
+        val start = index.lineStart(line)
+        val end = index.lineContentEnd(line)
+        var cursor = start
+
+        while (cursor < end && text[cursor] !in "{}[]()") cursor++
+        if (cursor == end) return null
+
+        val tokens = lexer.tokenize(index.lineText(text, line), start)
+        var result: IntArray? = null
+        var count = 0
+
+        for ((range, kind) in tokens) {
+            if (kind != TokenKind.PUNCTUATION || range.length != 1 ||
+                text[range.start] !in "{}[]()"
+            ) continue
+            if (result == null) result = IntArray(4)
+            if (count == result.size) result = result.copyOf(count * 2)
+            result[count++] = range.start - start
+        }
+
+        return result?.copyOf(count)
+    }
+
+    private fun assemble(
+        text: String,
+        index: LineIndex,
+        offsets: Array<IntArray?>,
+    ): DocumentStructure {
         val stack = ArrayList<OpenBracket>()
         val pairs = ArrayList<BracketPair>()
         val folds = ArrayList<FoldRegionCandidate>()
-
-        for (line in 0 until index.lineCount) {
+        for (line in offsets.indices) {
+            val columns = offsets[line] ?: continue
             val start = index.lineStart(line)
-            val lineText = index.lineText(text, line)
-            val tokens = lexer.tokenize(lineText, start)
-            tokens.forEach { token ->
-                if (token.kind != TokenKind.PUNCTUATION)
-                    return@forEach
-
-                if (token.range.length != 1)
-                    return@forEach
-
-                val offset = token.range.start
+            for (column in columns) {
+                val offset = start + column
                 when (val character = text[offset]) {
                     '{', '[', '(' -> stack += OpenBracket(character, offset, line)
                     '}', ']', ')' -> {
-                        val top = stack.lastOrNull()
-                            ?: return@forEach
-
-                        if (matching(top.character) != character)
-                            return@forEach
-
+                        val top = stack.lastOrNull() ?: continue
+                        if (matching(top.character) != character) continue
                         stack.removeAt(stack.lastIndex)
-                        val open = TextRange(top.offset, top.offset + 1)
-                        val close = TextRange(offset, offset + 1)
-                        pairs += BracketPair(open, close)
+                        pairs += BracketPair(
+                            TextRange(top.offset, top.offset + 1),
+                            TextRange(offset, offset + 1),
+                        )
                         if (top.line < line) {
                             folds += FoldRegionCandidate(
                                 range = TextRange(top.offset, offset + 1),
@@ -82,14 +146,9 @@ object StructureAnalyzer {
                 }
             }
         }
-
-        return DocumentStructure(
-            bracketPairs = pairs.sortedBy { it.open.start },
-            foldRegions = folds.sortedWith(
-                compareBy<FoldRegionCandidate> { it.startLine }
-                        .thenByDescending { it.range.end }
-            ),
-        )
+        pairs.sortBy { it.open.start }
+        folds.sortBy { it.range.start }
+        return DocumentStructure(pairs, folds)
     }
 
     fun isProtectedOffset(

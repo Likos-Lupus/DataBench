@@ -99,4 +99,33 @@ class LineIndexTest {
         }
     }
 
+    @Test
+    fun incrementalEditsPreserveMixedLineEndingsAndPublishedOffsets() {
+        val random = kotlin.random.Random(399)
+        var text = "a\rb\nc\r\nd"
+        val doc = EditorDocument(text)
+        val old = doc.lineIndex()
+        doc.delete(TextRange(2, 3))
+        text = "a\r\nc\r\nd"
+        assertEquals(3, doc.lineIndex().lineCount)
+        assertEquals(4, old.lineCount)
+        repeat(500) {
+            val start = random.nextInt(text.length + 1)
+            val end = minOf(text.length, start + random.nextInt(4))
+            val insert = listOf("a", "\n", "", "\r", "\r\n", "汉字", "😀").random(random)
+            doc.replace(TextRange(start, end), insert)
+            text = text.replaceRange(start, end, insert)
+            assertEquals(text, doc.snapshot().text)
+            val lines = doc.lineIndex()
+            assertEquals(text.lines().size, lines.lineCount)
+            assertEquals(LineEndings.detect(text), lines.preferredEol)
+            assertEquals(text.lines(), List(lines.lineCount) { lines.lineText(text, it) })
+            assertEquals(
+                text,
+                (0 until lines.lineCount).joinToString("") {
+                    lines.lineText(text, it, true)
+                })
+        }
+    }
+
 }

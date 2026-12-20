@@ -3,6 +3,7 @@ package top.likoslupus.databench.presentation.editor
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import top.likoslupus.databench.core.document.EditorDocument
+import top.likoslupus.databench.core.document.TextRange
 import top.likoslupus.databench.core.editor.DeleteMotion
 import top.likoslupus.databench.core.editor.EditorCommand
 import top.likoslupus.databench.core.editor.EmptyClipboard
@@ -35,6 +36,23 @@ class EditorViewModelTest {
             readOnly = readOnly,
         )
         return session.view(EditorGroupId.PRIMARY, EmptyClipboard, path)
+    }
+
+    @Test
+    fun highlightingFollowsShiftedLinesAndSurvivesHistoryChanges() {
+        val editor = view("say abc\nfunction demo:target")
+        val original = editor.tokensForLine(1)
+        editor.insertText("🍐")
+        val moved = editor.tokensForLine(1)
+        assertEquals(original.map { it.range.start + 2 }, moved.map { it.range.start })
+        assertEquals(
+            "function",
+            editor.text.substring(moved.first().range.start, moved.first().range.end)
+        )
+        editor.documentSession.document.replace(TextRange(10, 18), "#ignored")
+        assertNotEquals(moved.first().kind, editor.tokensForLine(1).first().kind)
+        editor.documentSession.reload("say abc\nfunction demo:target")
+        assertEquals(original, editor.tokensForLine(1))
     }
 
     @Test
@@ -233,5 +251,20 @@ class EditorViewModelTest {
 
     private fun EditorViewModel.snapshotText(): String =
         text
+
+    @Test
+    fun visibleDecorationsIncludeMatchesStartingAboveTheViewportAndActiveOverlays() {
+        val match = TextRange(12, 50)
+        val markers = EditorDecorations(
+            listOf(TextRange(0, 3), match, TextRange(60, 66)),
+            listOf(EditorDecoration(EditorDecorationKind.ACTIVE_SEARCH_MATCH, match)),
+        )
+        val visible = mutableListOf<EditorDecorationKind>()
+        markers.forRange(18, 60) { _, kind -> visible += kind }
+        assertEquals(
+            listOf(EditorDecorationKind.SEARCH_MATCH, EditorDecorationKind.ACTIVE_SEARCH_MATCH),
+            visible,
+        )
+    }
 
 }

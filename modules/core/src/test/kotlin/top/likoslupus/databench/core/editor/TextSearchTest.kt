@@ -3,9 +3,36 @@ package top.likoslupus.databench.core.editor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import top.likoslupus.databench.core.document.EditorDocument
 import top.likoslupus.databench.core.document.TextRange
 
 class TextSearchTest {
+
+    @Test
+    fun updatedMatchesAgreeWithFullSearchAcrossLineJoinsAndUnicodeEdits() {
+        val random = kotlin.random.Random(924)
+        val fragments = listOf("a", "AA", "_a", "\n", "\r", "😀", "\r\n", "𐐨", " a ", "")
+        for (query in listOf("aa", "a", "𐐀", "😀", "a\n")) {
+            val document = EditorDocument("aa a\r\n𐐨😀\raA a\n".repeat(30))
+            val options = SearchOptions(wholeWord = query == "a")
+            var matches = TextSearch.findAll(document.snapshot().text, query, options)
+            repeat(200) {
+                val from = random.nextInt(document.length + 1)
+                val end = (from + random.nextInt(4)).coerceAtMost(document.length)
+                document.replace(TextRange(from, end), fragments.random(random))
+                val text = document.snapshot().text
+                matches = TextSearch.update(
+                    text,
+                    query,
+                    options,
+                    matches,
+                    requireNotNull(document.lastChange),
+                    document.lineIndex(),
+                )
+                assertEquals(TextSearch.findAll(text, query, options), matches)
+            }
+        }
+    }
 
     @Test
     fun emptyQueryOrDocumentHasNoMatches() {
@@ -97,6 +124,17 @@ class TextSearchTest {
         assertEquals(0, TextSearch.nextIndex(matches, 2, forward = true))
         assertEquals(1, TextSearch.nextIndex(matches, 9, forward = false))
         assertEquals(1, TextSearch.nextIndex(matches, 2, forward = false))
+    }
+
+    @Test
+    fun fallbackPrefixesAndSupplementaryCasePairsRetainOriginalOffsets() {
+        val text = "🙂aAaAb𐐀i̇"
+        assertEquals(listOf(TextRange(3, 7)), TextSearch.findAll(text, "aaab", SearchOptions()))
+        assertEquals(listOf(TextRange(7, 10)), TextSearch.findAll(text, "𐐨İ", SearchOptions()))
+        for (option in listOf(SearchOptions(), SearchOptions(caseSensitive = true))) {
+            assertTrue(TextSearch.findAll(text, "\uD801", option).isEmpty())
+            assertTrue(TextSearch.findAll(text, "\uDC00", option).isEmpty())
+        }
     }
 
 }

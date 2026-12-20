@@ -18,7 +18,7 @@ data class EditorViewState(
     val settings: EditorSettings,
     val folding: EditorFoldingState,
     val search: EditorSearchState,
-    val decorations: List<EditorDecoration>,
+    val decorations: EditorDecorations,
     val canUndo: Boolean,
     val canRedo: Boolean,
     val primaryLine: Int,

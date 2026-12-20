@@ -10,7 +10,16 @@ data class EditorLineLayout(
     val xAtLogical: IntArray,
 ) {
 
-    val width: Int get() = xAtLogical.lastOrNull() ?: 0
+    val width: Int
+        get() = xAtLogical.lastOrNull() ?: 0
+
+    internal val lastContent by lazy { logical.indexOfLast { !it.isWhitespace() } }
+    internal var version = -1L
+    internal val weight
+        get() = 128L +
+                6L * logical.length +
+                4L * logicalToDisplay.size +
+                if (display == logical) 0 else 2L * display.length
 
     private var cachedWidth = -1
     private var wrappedAtWords = false
@@ -50,6 +59,7 @@ data class EditorLineLayout(
     fun displayOf(start: Int, end: Int): String {
         val safeStart = start.coerceIn(0, logical.length)
         val safeEnd = end.coerceIn(safeStart, logical.length)
+        if (logicalToDisplay.isEmpty()) return logical.substring(safeStart, safeEnd)
         val from = logicalToDisplay[safeStart]
         val to = logicalToDisplay[safeEnd]
         return if (from >= to) "" else display.substring(from, to)
@@ -63,6 +73,23 @@ data class EditorLineLayout(
             spaceWidth: Int,
             widthOf: (Int) -> Int,
         ): EditorLineLayout {
+            if ('\t' !in lineText) {
+                val positions = IntArray(lineText.length + 1)
+                var offset = 0
+                var width = 0
+                while (offset < lineText.length) {
+                    val cp = lineText.codePointAt(offset)
+                    if (Character.isSupplementaryCodePoint(cp)) positions[++offset] = width
+                    width += widthOf(cp)
+                    positions[++offset] = width
+                }
+                return EditorLineLayout(
+                    lineText,
+                    lineText,
+                    IntArray(0),
+                    positions
+                )
+            }
             val display = StringBuilder(lineText.length + 8)
             val logicalToDisplay = IntArray(lineText.length + 1)
             val xAtLogical = IntArray(lineText.length + 1)
@@ -82,8 +109,7 @@ data class EditorLineLayout(
                     logicalToDisplay[index + 1] = display.length
                     xAtLogical[index + 1] = x
                 } else {
-                    val text = String(Character.toChars(codePoint))
-                    display.append(text)
+                    display.appendCodePoint(codePoint)
                     x += widthOf(codePoint)
                     for (interior in index + 1 until index + charCount) {
                         xAtLogical[interior] = xAtLogical[index]
@@ -142,13 +168,8 @@ class EditorLayoutEngine(
     private val metrics: FontMetricsCache,
 ) {
 
-    private val layouts = object : LinkedHashMap<LineKey, EditorLineLayout>(64, 0.75f, true) {
-
-        override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<LineKey, EditorLineLayout>?,
-        ): Boolean = size > MAX_LAYOUTS
-
-    }
+    private val layouts = LinkedHashMap<LineKey, EditorLineLayout>(64, 0.75f, true)
+    private var weight = 0L
 
     val spaceWidth: Int = metrics.width(' '.code).coerceAtLeast(1)
 
@@ -158,22 +179,46 @@ class EditorLayoutEngine(
         lineText: String,
         tabWidth: Int,
     ): EditorLineLayout {
-        val key = LineKey(version, line, tabWidth.coerceIn(1, 8))
-        layouts[key]?.let { return it }
-        val layout = build(lineText, tabWidth.coerceIn(1, 8))
+        return layout(version, line, tabWidth) { lineText }
+    }
+
+    internal fun layout(
+        version: Long,
+        line: Int,
+        tabWidth: Int,
+        source: () -> String
+    ): EditorLineLayout {
+        val key = LineKey(line, tabWidth.coerceIn(1, 8))
+        val previous = layouts[key]
+        if (previous?.version == version) return previous
+        val text = source()
+        if (previous != null && previous.logical == text) {
+            previous.version = version
+            return previous
+        }
+        val layout = build(text, key.tabWidth)
+        layout.version = version
+        weight += layout.weight - (previous?.weight ?: 0)
         layouts[key] = layout
+        if (weight > MAX_BYTES || layouts.size > MAX_LAYOUTS) {
+            val iterator = layouts.values.iterator()
+            while (layouts.size > 1 && (weight > MAX_BYTES || layouts.size > MAX_LAYOUTS)) {
+                weight -= iterator.next().weight
+                iterator.remove()
+            }
+        }
         return layout
     }
 
     fun clear() {
         layouts.clear()
+        weight = 0L
     }
 
     private fun build(lineText: String, tabWidth: Int): EditorLineLayout =
         EditorLineLayout.build(lineText, tabWidth, spaceWidth) { metrics.width(it) }
 
     private data class LineKey(
-        val version: Long,
         val line: Int,
         val tabWidth: Int,
     )
@@ -181,6 +226,7 @@ class EditorLayoutEngine(
     private companion object {
 
         const val MAX_LAYOUTS = 1024
+        const val MAX_BYTES = 8L * 1024 * 1024
 
     }
 

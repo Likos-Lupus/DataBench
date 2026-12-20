@@ -50,7 +50,6 @@ class EditorController(
     private var goalColumns = HashMap<CaretId, Int>()
     private var imeActive = false
     private var nextCaretId = 1L
-    private var lineIndexCache: Pair<Long, LineIndex>? = null
 
     val preferredEol: String get() = document.preferredEol
     val canUndo: Boolean get() = undoManager.canUndo
@@ -58,15 +57,7 @@ class EditorController(
 
     fun snapshot() = document.snapshot()
 
-    fun lineIndex(): LineIndex {
-        val snapshot = document.snapshot()
-        lineIndexCache?.let {
-            if (it.first == snapshot.version) return it.second
-        }
-        val index = LineIndex.of(snapshot.text)
-        lineIndexCache = snapshot.version to index
-        return index
-    }
+    fun lineIndex(): LineIndex = document.lineIndex()
 
     fun setSelections(set: EditorSelectionSet) {
         endTyping()
@@ -262,7 +253,8 @@ class EditorController(
             }
 
             val codePoint = replacement.codePointAt(0)
-            val character = if (Character.isBmpCodePoint(codePoint)) codePoint.toChar() else '\u0000'
+            val character =
+                if (Character.isBmpCodePoint(codePoint)) codePoint.toChar() else '\u0000'
             val textNow = document.snapshot().text
             val range = selection.normalizedRange()
             val atCaret = range.start
@@ -323,7 +315,6 @@ class EditorController(
                 }
             }
         )
-        lineIndexCache = null
         goalColumns.clear()
         val length = document.length
         selections = if (entry.originView == viewKey) {
@@ -346,7 +337,6 @@ class EditorController(
         document.applySequential(
             entry.edits.map { TextEdit(it.range, it.insertedText) }
         )
-        lineIndexCache = null
         goalColumns.clear()
         val length = document.length
         selections = if (entry.originView == viewKey) {
@@ -364,7 +354,6 @@ class EditorController(
         document.reset(text)
         selections = EditorSelectionSet.single(Selection(0, 0))
         undoManager.clear()
-        lineIndexCache = null
         goalColumns.clear()
         imeActive = false
     }
@@ -373,7 +362,6 @@ class EditorController(
         endTyping()
         selections = EditorSelectionSet.single(Selection(0, 0))
         goalColumns.clear()
-        lineIndexCache = null
         imeActive = false
     }
 
@@ -414,7 +402,6 @@ class EditorController(
     fun normalizeAfterExternalEdit() {
         selections = normalizeSelectionSet(selections.clamp(document.length))
         goalColumns.clear()
-        lineIndexCache = null
     }
 
     /**
@@ -437,7 +424,6 @@ class EditorController(
         val caret = normalizeCaretOffset(document.snapshot().text, first, lineIndex())
         selections = EditorSelectionSet.single(Selection(caret, caret))
         undoManager.record(applied, before, selections, viewKey)
-        lineIndexCache = null
         goalColumns.clear()
         return true
     }
@@ -484,7 +470,6 @@ class EditorController(
         )
         val applied = document.apply(sortedPlans.map { it.edit })
         val length = document.length
-        lineIndexCache = null
         goalColumns.clear()
 
         val newSelections = ArrayList<CaretSelection>(sortedPlans.size + unplanned.size)
@@ -891,7 +876,6 @@ class EditorController(
         if (plans.isEmpty()) return
         val sorted = plans.sortedByDescending { it.edit.range.start }
         val applied = document.apply(sorted.map { it.edit })
-        lineIndexCache = null
         goalColumns.clear()
         val mapped = before.mapOffsets { offset ->
             OffsetMapping.mapOffsetAfterInsertions(offset, applied)
@@ -935,7 +919,6 @@ class EditorController(
         if (plans.isEmpty()) return
         val sorted = plans.sortedByDescending { it.edit.range.start }
         val applied = document.apply(sorted.map { it.edit })
-        lineIndexCache = null
         goalColumns.clear()
         val mapped = before.mapOffsets { offset ->
             OffsetMapping.mapOffset(offset, applied)
