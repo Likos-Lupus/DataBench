@@ -3,13 +3,13 @@ package top.likoslupus.databench.client.widget
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
-import net.minecraft.client.gui.narration.NarratedElementType
 import net.minecraft.client.gui.narration.NarrationElementOutput
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
-import top.likoslupus.databench.client.theme.DataBenchTheme
+import top.likoslupus.databench.client.theme.*
+import top.likoslupus.databench.presentation.action.ActionIcon
 
 class FlatButton(
     x: Int,
@@ -22,27 +22,23 @@ class FlatButton(
     private val centered: Boolean = true,
     private val showBackground: Boolean = true,
     private val danger: Boolean = false,
+    private val primary: Boolean = false,
+    private val icon: ActionIcon? = null,
+    private val selected: () -> Boolean = { false },
 ) : AbstractWidget(x, y, width, height, label) {
 
     override fun onClick(event: MouseButtonEvent, doubleClick: Boolean) {
-        if (!active) return
-        onPress?.invoke()
+        if (active) onPress?.invoke()
     }
 
-    override fun keyPressed(event: KeyEvent): Boolean =
-        when {
-            !active -> false
-
-            event.key() == GLFW.GLFW_KEY_ENTER
-                    || event.key() == GLFW.GLFW_KEY_KP_ENTER
-                    || event.key() == GLFW.GLFW_KEY_SPACE
-                -> {
-                onPress?.invoke()
-                true
-            }
-
-            else -> false
+    override fun keyPressed(event: KeyEvent): Boolean {
+        if (!active || !visible) return false
+        when (event.key()) {
+            GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER, GLFW.GLFW_KEY_SPACE -> onPress?.invoke()
+            else -> return false
         }
+        return true
+    }
 
     override fun extractWidgetRenderState(
         extractor: GuiGraphicsExtractor,
@@ -50,59 +46,48 @@ class FlatButton(
         mouseY: Int,
         partialTick: Float,
     ) {
-        if (!visible)
-            return
-
-        val hovered = isHoveredOrFocused
         val background = when {
-            !active -> DataBenchTheme.PANEL
-            hovered -> DataBenchTheme.HOVER
-            showBackground -> DataBenchTheme.PANEL
-            else -> DataBenchTheme.PANEL
+            !active -> if (showBackground) ColorTokens.PANEL_SECONDARY else null
+            danger && isHovered -> ColorTokens.ERROR
+            primary && !danger -> if (isHovered) ColorTokens.FOCUS else ColorTokens.ACCENT
+            selected() -> ColorTokens.SELECTION
+            isHovered -> ColorTokens.HOVER_STRONG
+            showBackground -> ColorTokens.PANEL
+            else -> null
         }
-        if (showBackground || hovered) {
-            extractor.fill(
-                x,
-                y,
-                x + width,
-                y + height,
-                background
-            )
+        background?.let { Surface.fill(extractor, x, y, width, height, it) }
+        if (active && showBackground && height >= 18) {
+            extractor.fill(x + 1, y + height - 2, x + width - 1, y + height - 1, 0x44000000)
+            if (primary) extractor.fill(x + 1, y, x + width - 1, y + 1, 0x33FFFFFF)
         }
-        if (isFocused) {
-            extractor.outline(
-                x,
-                y,
-                width,
-                height,
-                DataBenchTheme.ACCENT
-            )
+        val border = when {
+            active && danger -> ColorTokens.ERROR
+            showBackground && !primary -> ColorTokens.BORDER_STRONG
+            else -> null
         }
-
+        border?.let { Surface.outline(extractor, x, y, width, height, it) }
+        if (isFocused && active) {
+            Surface.outline(extractor, x - 1, y - 1, width + 2, height + 2, ColorTokens.FOCUS)
+        }
+        if (icon != null) {
+            val size = SizeTokens.ICON_NORMAL
+            IconRenderer.draw(extractor, icon, x + (width - size) / 2, y + (height - size) / 2)
+            return
+        }
         val color = when {
-            !active -> DataBenchTheme.TEXT_DISABLED
-            danger -> DataBenchTheme.ERROR
-            else -> DataBenchTheme.TEXT
+            !active -> ColorTokens.TEXT_DISABLED
+            danger && isHovered -> ColorTokens.BACKGROUND
+            danger -> ColorTokens.ERROR
+            else -> ColorTokens.TEXT_PRIMARY
         }
-
-        val textX = if (centered) {
-            x + (width - font.width(message)) / 2
-        } else {
-            x + 6
-        }
-
-        extractor.text(
-            font,
-            message,
-            textX,
-            y + (height - font.lineHeight) / 2,
-            color,
-        )
+        val value =
+            font.plainSubstrByWidth(message.string, (width - SpacingTokens.L).coerceAtLeast(1))
+        val labelX = x + if (centered) (width - font.width(value)) / 2 else SpacingTokens.L
+        extractor.text(font, value, labelX, y + (height - font.lineHeight) / 2, color, false)
     }
 
-    override fun updateWidgetNarration(output: NarrationElementOutput) {
-        output.add(NarratedElementType.TITLE, message)
-    }
+    override fun updateWidgetNarration(output: NarrationElementOutput) =
+        defaultButtonNarrationText(output)
 
     fun setOnPress(action: (() -> Unit)?) {
         onPress = action

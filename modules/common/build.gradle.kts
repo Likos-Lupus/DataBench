@@ -12,6 +12,8 @@ val minecraftVersion = libs.versions.minecraft.get()
 group = providers.gradleProperty("maven_group").get()
 version = providers.gradleProperty("mod_version").get()
 
+sourceSets["main"].kotlin.srcDir("src/$minecraftVersion/kotlin")
+
 architectury {
     common("fabric", "neoforge")
 }

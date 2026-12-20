@@ -1,187 +1,122 @@
 package top.likoslupus.databench.client.screen
 
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
 import top.likoslupus.databench.client.render.toComponent
-import top.likoslupus.databench.client.theme.DataBenchTheme
+import top.likoslupus.databench.client.theme.ColorTokens
+import top.likoslupus.databench.client.theme.SpacingTokens
 import top.likoslupus.databench.client.widget.FlatButton
+import top.likoslupus.databench.client.widget.IdeField
 import top.likoslupus.databench.core.workspace.model.PackId
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
+import top.likoslupus.databench.presentation.action.ActionIcon
 import top.likoslupus.databench.presentation.state.UiMessage
 import top.likoslupus.databench.presentation.state.UiText
 
 class PathInputScreen(
     private val mode: Mode,
     private val packId: PackId,
-    private val initial: String,
+    initial: String,
     private val source: WorkspacePath? = null,
-    private val back: Screen?,
+    back: Screen?,
     private val onSubmit: (String, (UiMessage?) -> Unit) -> Unit,
-) : Screen(
-    Component.translatable(
-        when (mode) {
-            Mode.NEW -> "screen.databench.new_file"
-            Mode.RENAME -> "screen.databench.rename"
-            Mode.MOVE -> "screen.databench.move"
-        }
-    )
-) {
+) : IdeDialog(Component.translatable(mode.key), back, 464, 164, mode.icon) {
 
-    enum class Mode {
+    enum class Mode(val key: String, val icon: ActionIcon) {
 
-        NEW,
-        RENAME,
-        MOVE,
+        NEW("action.databench.file.new", ActionIcon.NEW),
+        RENAME("screen.databench.rename", ActionIcon.RENAME),
+        MOVE("screen.databench.move", ActionIcon.FOLDER),
 
     }
 
-    private lateinit var editBox: EditBox
+    private lateinit var editBox: IdeField
+    private lateinit var applyButton: FlatButton
     private var pending = false
     private var errorMessage: UiMessage? = null
-    private var value: String = initial
+    private var value = initial
 
-    override fun init() {
-        val boxWidth = minOf(440, width - 48)
-        val left = (width - boxWidth) / 2
-        val boxY = height / 2 - 4
-        editBox = EditBox(
-            font,
-            left,
-            boxY,
-            boxWidth,
-            18,
-            Component.empty()
-        )
-        editBox.setMaxLength(512)
-        editBox.value = value
-        editBox.isBordered = false
-        editBox.setTextColor(DataBenchTheme.TEXT)
-        editBox.setTextColorUneditable(DataBenchTheme.TEXT_DISABLED)
-        editBox.setResponder {
-            value = it
-            errorMessage = null
+    private val fieldY get() = contentY + font.lineHeight + SpacingTokens.M
+
+    override fun layoutPage() {
+        super.layoutPage()
+        editBox = inputField(contentX, fieldY, contentWidth, title) {
+            maxLength = 512
+            value = this@PathInputScreen.value
+            if (mode == Mode.RENAME) {
+                val fileStart = value.lastIndexOf('/') + 1
+                val end = value.lastIndexOf('.').takeIf { it > fileStart } ?: value.length
+                moveCursorTo(fileStart, false)
+                moveCursorTo(end, true)
+            }
+            setResponder {
+                this@PathInputScreen.value = it
+                errorMessage = null
+            }
         }
-        addRenderableWidget(editBox)
-
-        val buttonY = height / 2 + 36
-        addRenderableWidget(
-            FlatButton(
-                x = width / 2 - 120,
-                y = buttonY,
-                width = 110,
-                height = 20,
-                label = Component.translatable("gui.cancel"),
-                font = font,
-                onPress = { minecraft.execute { minecraft.setScreen(back) } },
-            )
-        )
-        addRenderableWidget(
-            FlatButton(
-                x = width / 2 + 10,
-                y = buttonY,
-                width = 110,
-                height = 20,
-                label = Component.translatable("screen.databench.apply"),
-                font = font,
-                onPress = ::submit,
-            )
-        )
+        applyButton = footer(Component.translatable("screen.databench.apply"), ::submit)
+        setPending(pending)
         setInitialFocus(editBox)
-        editBox.isFocused = true
     }
 
-    override fun extractBackground(
+    override fun extractPage(
         extractor: GuiGraphicsExtractor,
         mouseX: Int,
         mouseY: Int,
         partialTick: Float,
     ) {
-        extractor.fill(0, 0, width, height, DataBenchTheme.BACKGROUND)
-        val boxWidth = minOf(440, width - 48)
-        val left = (width - boxWidth) / 2
-        val boxY = height / 2 - 4
-        extractor.fill(left, boxY, left + boxWidth, boxY + 18, DataBenchTheme.PANEL)
-        extractor.outline(left, boxY, boxWidth, 18, DataBenchTheme.BORDER)
-    }
-
-    override fun extractRenderState(
-        extractor: GuiGraphicsExtractor,
-        mouseX: Int,
-        mouseY: Int,
-        partialTick: Float,
-    ) {
-        super.extractRenderState(extractor, mouseX, mouseY, partialTick)
-        extractor.centeredText(
-            font,
-            title,
-            width / 2,
-            height / 2 - 48,
-            DataBenchTheme.TEXT
-        )
-        extractor.text(
-            font,
-            Component.translatable("screen.databench.pack", packId.value),
-            (width - minOf(440, width - 48)) / 2,
-            height / 2 - 24,
-            DataBenchTheme.TEXT_MUTED,
-        )
-        val hintY = height / 2 + 18
-        val message = errorMessage
-        if (message == null) {
-            extractor.text(
-                font,
-                Component.translatable("screen.databench.path_hint"),
-                (width - minOf(440, width - 48)) / 2,
-                hintY,
-                DataBenchTheme.TEXT_DISABLED,
-            )
-        } else {
-            extractor.text(
-                font,
-                message.toComponent(),
-                (width - minOf(440, width - 48)) / 2,
-                hintY,
-                DataBenchTheme.ERROR,
-            )
+        editBox.invalid = errorMessage != null
+        super.extractPage(extractor, mouseX, mouseY, partialTick)
+        val pack = Component.translatable("screen.databench.pack", packId.value)
+        label(extractor, pack.string, contentX, contentY, contentWidth)
+        val hint =
+            errorMessage?.toComponent() ?: Component.translatable("screen.databench.path_hint")
+        val color = if (errorMessage == null) ColorTokens.TEXT_SECONDARY else ColorTokens.ERROR
+        val hintY = fieldY + IdeField.HEIGHT + SpacingTokens.L
+        val lineHeight = font.lineHeight + SpacingTokens.XS
+        val lines = font.split(hint, contentWidth)
+        val max = ((footerY - hintY) / lineHeight).coerceAtLeast(1)
+        lines.take(max).forEachIndexed { i, text ->
+            extractor.text(font, text, contentX, hintY + i * lineHeight, color, false)
+        }
+        if (lines.size > max &&
+            mouseY in hintY..<footerY &&
+            mouseX in contentX..<contentX + contentWidth
+        ) {
+            tooltip(extractor, hint, mouseX, mouseY)
         }
     }
 
-    override fun keyPressed(event: KeyEvent): Boolean =
-        if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
+    override fun keyPressed(event: KeyEvent): Boolean {
+        if (editBox.isFocused &&
+            (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER)
+        ) {
             submit()
-            true
-        } else {
-            super.keyPressed(event)
+            return true
         }
+        return super.keyPressed(event)
+    }
+
+    private fun setPending(value: Boolean) {
+        pending = value
+        editBox.setEditable(!pending)
+        applyButton.active = !pending
+    }
 
     private fun submit() {
-        if (pending)
-            return
-
-        val raw = editBox.value.trim()
+        if (pending || (mode != Mode.NEW && source == null)) return
+        val raw = value.trim()
         if (raw.isEmpty()) {
             errorMessage = UiMessage(UiText("screen.databench.path_required"))
             return
         }
-
-        if (mode != Mode.NEW && source == null) {
-            return
-        }
-
-        pending = true
-        editBox.active = false
+        setPending(true)
         onSubmit(raw) { message ->
-            pending = false
-            editBox.active = true
-            if (message == null) {
-                minecraft.execute { minecraft.setScreen(back) }
-            } else {
-                errorMessage = message
-            }
+            setPending(false)
+            if (message == null) onClose() else errorMessage = message
         }
     }
 

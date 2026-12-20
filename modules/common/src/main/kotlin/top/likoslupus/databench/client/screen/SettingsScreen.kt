@@ -1,665 +1,746 @@
 package top.likoslupus.databench.client.screen
 
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.input.CharacterEvent
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
 import top.likoslupus.databench.client.input.MinecraftShortcutAdapter
 import top.likoslupus.databench.client.render.toComponent
+import top.likoslupus.databench.client.screen.PluginPreferences.Status
 import top.likoslupus.databench.client.theme.ColorTokens
-import top.likoslupus.databench.client.theme.IconRenderer
 import top.likoslupus.databench.client.theme.SizeTokens
 import top.likoslupus.databench.client.theme.SpacingTokens
-import top.likoslupus.databench.client.widget.FlatButton
-import top.likoslupus.databench.client.widget.ToolWindowList
-import top.likoslupus.databench.client.widget.ToolWindowRow
+import top.likoslupus.databench.client.widget.*
 import top.likoslupus.databench.core.editor.IndentationMode
-import top.likoslupus.databench.presentation.action.ActionId
 import top.likoslupus.databench.presentation.action.ActionIcon
-import top.likoslupus.databench.presentation.settings.EditorSettings
+import top.likoslupus.databench.presentation.action.ActionId
+import top.likoslupus.databench.presentation.keymap.KeyGesture
+import top.likoslupus.databench.presentation.keymap.KeymapDefaults
+import top.likoslupus.databench.presentation.plugin.PluginInfo
+import top.likoslupus.databench.presentation.search.SearchResult
+import top.likoslupus.databench.presentation.search.SearchResultKind
 import top.likoslupus.databench.presentation.settings.WhitespaceDisplay
 import top.likoslupus.databench.presentation.state.UiText
 import top.likoslupus.databench.presentation.workbench.NavigationBarPosition
+import top.likoslupus.databench.presentation.workbench.ToolWindowLayoutState
 import top.likoslupus.databench.presentation.workbench.WorkbenchIntent
 import top.likoslupus.databench.presentation.workbench.WorkbenchViewModel
 import kotlin.math.roundToInt
 
 class SettingsScreen(
     private val viewModel: WorkbenchViewModel,
-    private val back: Screen,
-) : Screen(Component.translatable("screen.databench.settings")) {
+    back: Screen,
+    keymap: Boolean = false,
+) : IdeDialog(
+    Component.translatable("screen.databench.settings.title"),
+    back,
+    760,
+    480,
+    ActionIcon.SETTINGS,
+) {
 
-    private enum class Page(val labelKey: String) {
+    private enum class Page(val id: String) {
 
-        APPEARANCE("screen.databench.settings.appearance.page"),
-        KEYMAP("screen.databench.settings.keymap.page"),
-        EDITOR("screen.databench.settings.editor.page"),
+        APPEARANCE("appearance"),
+        EDITOR("editor"),
+        KEYMAP("keymap"),
+        PLUGINS("plugins"),
 
     }
 
-    private lateinit var search: EditBox
-    private lateinit var keymapList: ToolWindowList
-    private var page = Page.APPEARANCE
+    private data class Option(
+        val id: String,
+        val value: String,
+        val icon: ActionIcon,
+        val choices: List<String> = emptyList(),
+        val selected: Int = 0,
+        val change: ((Int) -> Unit)?,
+    )
+
+    private var page = if (keymap) Page.KEYMAP else Page.APPEARANCE
     private var query = ""
-    private var captureAction: ActionId? = null
-    private var message: String? = null
-    private var keymapReset: FlatButton? = null
-    private var initialShowNames = true
-    private var initialNavigation = NavigationBarPosition.STATUS
-    private var initialEditor = EditorSettings()
-    private var initialUiScale = 0.5f
+    private var editor = viewModel.state.editor
+    private var layout = viewModel.state.layout
+    private var zoom = viewModel.state.uiScale.takeIf(Float::isFinite) ?: 1f
+    private var showNotifications = viewModel.state.showNotifications
+    private val preferences = PluginPreferences(viewModel.plugins)
+    private var plugins = emptyMap<String, PluginInfo>()
+    private var resetLayout = false
+    private var resetKeymap = false
+    private val changedBindings = mutableMapOf<ActionId, KeyGesture?>()
+    private var capture: ActionId? = null
+    private var picker: PopupMenu? = null
+    private var notice: String? = null
+    private var items = emptyList<SearchResult>()
+    private var options = emptyMap<String, Option>()
+    private var conflicts = emptySet<String>()
+    private lateinit var search: IdeField
+    private lateinit var list: SearchResultList
+    private lateinit var reset: FlatButton
 
-    private val panelWidth: Int
-        get() = minOf(820, width - 16).coerceAtLeast(240)
-    private val panelHeight: Int
-        get() = minOf(560, height - 16).coerceAtLeast(160)
-    private val panelX: Int
-        get() = (width - panelWidth) / 2
-    private val panelY: Int
-        get() = (height - panelHeight) / 2
-    private val leftWidth: Int
-        get() = minOf(210, panelWidth / 3).coerceAtLeast(110)
-    private val titleHeight = 32
-    private val footerHeight = 44
-    private val contentX: Int
-        get() = panelX + leftWidth
-    private val contentY: Int
-        get() = panelY + titleHeight
-    private val contentWidth: Int
-        get() = panelWidth - leftWidth
-    private val contentHeight: Int
-        get() = panelHeight - titleHeight - footerHeight
+    private val sidebar get() = (panelWidth / 4).coerceIn(86, 176)
 
-    override fun init() {
-        initialShowNames = viewModel.state.layout.showStripeLabels
-        initialNavigation = viewModel.state.layout.navigationBar
-        initialEditor = viewModel.state.editor
-        initialUiScale = viewModel.state.uiScale
-        search = EditBox(
-            font,
-            panelX + SpacingTokens.L,
-            panelY + titleHeight + 36,
-            leftWidth - SpacingTokens.XL,
-            16,
-            Component.translatable("screen.databench.settings.search"),
-        ).also {
-            it.setMaxLength(120)
-            it.isBordered = false
-            it.setTextColor(ColorTokens.TEXT_PRIMARY)
-            it.setHint(Component.translatable("screen.databench.settings.search"))
-            it.setResponder { value ->
-                query = value
-                refreshKeymap()
+    private val mainX get() = panelX + sidebar + SpacingTokens.L
+
+    private val mainWidth get() = panelWidth - sidebar - SpacingTokens.XXL
+
+    private val rowTop get() = contentY + BUTTON + SpacingTokens.S
+
+    private val infoY get() = footerY - SpacingTokens.XXL
+
+    private val infoLineHeight get() = font.lineHeight + SpacingTokens.S
+
+    private val pluginY get() = infoY - infoLineHeight * 4 - SpacingTokens.M
+
+    override fun requestedUiScale() =
+        zoom
+
+    override fun layoutPage() {
+        super.layoutPage()
+        picker = null
+        val sideX = panelX + SpacingTokens.M
+        val sideWidth = sidebar - SpacingTokens.XL
+        val searchLabel = Component.translatable("screen.databench.settings.search")
+        search = inputField(sideX, contentY, sideWidth, searchLabel, ActionIcon.SEARCH) {
+            placeholder = searchLabel
+            maxLength = 128
+            setResponder {
+                query = it
+                notice = null
+                capture = null
+                refresh()
+                list.reset()
             }
-            addRenderableWidget(it)
         }
-
-        keymapList = ToolWindowList(
-            x = contentX + SpacingTokens.XL,
-            y = contentY + 52,
-            width = contentWidth - SpacingTokens.XXL,
-            height = (contentHeight - 94).coerceAtLeast(40),
-            rowsProvider = ::keymapRows,
-            emptyText = UiText("screen.databench.keymap.empty"),
-            font = font,
-            onActivate = { row ->
-                row.actionId?.let { action ->
-                    captureAction = action
-                    message = Component.translatable(
-                        "screen.databench.settings.press_for",
-                        row.label.toComponent().string,
-                    ).string
-                }
-            },
-        ).also { addRenderableWidget(it) }
-        keymapList.visible = false
-
-        val resetKeymap = FlatButton(
-            x = contentX + SpacingTokens.XL,
-            y = panelY + panelHeight - footerHeight - 26,
-            width = 120,
-            height = 18,
-            label = Component.translatable("screen.databench.keymap.reset_all"),
-            font = font,
-            onPress = {
-                viewModel.resetAllKeymap()
-                message = Component.translatable("screen.databench.settings.keymap_reset").string
-            },
-        )
-        addRenderableWidget(resetKeymap)
-        resetKeymap.visible = false
-        keymapReset = resetKeymap
-
-        val buttonY = panelY + panelHeight - 32
-        addRenderableWidget(
-            FlatButton(
-                x = panelX + panelWidth - 300,
-                y = buttonY,
-                width = 90,
-                height = 20,
-                label = Component.translatable("gui.ok"),
-                font = font,
-                onPress = { finish(commit = true) },
+        Page.entries.forEachIndexed { i, category ->
+            addRenderableWidget(
+                FlatButton(
+                    sideX,
+                    rowTop + i * SizeTokens.TREE_ROW,
+                    sideWidth,
+                    BUTTON,
+                    Component.translatable("screen.databench.settings.${category.id}.page"),
+                    font,
+                    { select(category) },
+                    centered = false,
+                    showBackground = false,
+                    selected = { page == category },
+                )
             )
-        )
-        addRenderableWidget(
+        }
+        reset = addRenderableWidget(
             FlatButton(
-                x = panelX + panelWidth - 204,
-                y = buttonY,
-                width = 90,
-                height = 20,
-                label = Component.translatable("gui.cancel"),
-                font = font,
-                onPress = { finish(commit = false) },
-            )
-        )
-        addRenderableWidget(
-            FlatButton(
-                x = panelX + panelWidth - 108,
-                y = buttonY,
-                width = 90,
-                height = 20,
-                label = Component.translatable("screen.databench.settings.apply"),
-                font = font,
-                onPress = {
-                    captureBaseline()
-                    message = Component.translatable("screen.databench.settings.applied").string
+                sideX,
+                footerY - BUTTON - SpacingTokens.S,
+                sideWidth,
+                BUTTON,
+                Component.translatable("screen.databench.keymap.reset_all"),
+                font,
+                {
+                    changedBindings.clear()
+                    resetKeymap = true
+                    capture = null
+                    notice = text("keymap_reset")
+                    refresh()
                 },
             )
         )
-        refreshKeymap()
-    }
-
-    override fun extractBackground(
-        extractor: GuiGraphicsExtractor,
-        mouseX: Int,
-        mouseY: Int,
-        partialTick: Float,
-    ) {
-        extractor.fill(0, 0, width, height, 0x99000000.toInt())
-        extractor.fill(
-            panelX,
-            panelY,
-            panelX + panelWidth,
-            panelY + panelHeight,
-            ColorTokens.BACKGROUND
-        )
-        extractor.fill(panelX, panelY, panelX + panelWidth, panelY + titleHeight, ColorTokens.PANEL)
-        extractor.fill(
-            panelX,
-            panelY + titleHeight - 1,
-            panelX + panelWidth,
-            panelY + titleHeight,
-            ColorTokens.BORDER
-        )
-        extractor.fill(
-            panelX,
-            panelY + titleHeight,
-            panelX + leftWidth,
-            panelY + panelHeight - footerHeight,
-            ColorTokens.PANEL_SECONDARY
-        )
-        extractor.fill(
-            panelX + leftWidth,
-            panelY + titleHeight,
-            panelX + leftWidth + 1,
-            panelY + panelHeight,
-            ColorTokens.BORDER
-        )
-        extractor.fill(
-            panelX,
-            panelY + panelHeight - footerHeight,
-            panelX + panelWidth,
-            panelY + panelHeight,
-            ColorTokens.PANEL
-        )
-        extractor.fill(
-            panelX,
-            panelY + panelHeight - footerHeight,
-            panelX + panelWidth,
-            panelY + panelHeight - footerHeight + 1,
-            ColorTokens.BORDER
-        )
-        extractor.fill(
-            panelX + SpacingTokens.L,
-            panelY + titleHeight + 36,
-            panelX + leftWidth - SpacingTokens.S,
-            panelY + titleHeight + 52,
-            ColorTokens.PANEL,
-        )
-        extractor.outline(
-            panelX + SpacingTokens.L,
-            panelY + titleHeight + 36,
-            leftWidth - SpacingTokens.XL,
-            16,
-            ColorTokens.BORDER,
-        )
-    }
-
-    override fun extractRenderState(
-        extractor: GuiGraphicsExtractor,
-        mouseX: Int,
-        mouseY: Int,
-        partialTick: Float,
-    ) {
-        super.extractRenderState(extractor, mouseX, mouseY, partialTick)
-        extractor.text(
-            font,
-            Component.translatable("screen.databench.settings.title"),
-            panelX + SpacingTokens.L,
-            panelY + 11,
-            ColorTokens.TEXT_PRIMARY,
-        )
-        IconRenderer.draw(
-            extractor,
-            ActionIcon.CLOSE,
-            panelX + panelWidth - 22,
-            panelY + 8,
-            SizeTokens.ICON_SMALL,
-        )
-
-        Page.entries.forEachIndexed { index, entry ->
-            val y = categoryY(index)
-            val selected = entry == page
-            if (selected) {
-                extractor.fill(panelX + 1, y - 3, panelX + leftWidth, y + 16, ColorTokens.SELECTION)
-                extractor.fill(panelX, y - 3, panelX + 2, y + 16, ColorTokens.ACCENT)
+        if (!::list.isInitialized) {
+            list = SearchResultList(
+                mainX,
+                rowTop,
+                mainWidth,
+                infoY - rowTop,
+                { items },
+                font,
+                { appliedUiScale }) {
+                activate(it)
             }
-            extractor.text(
-                font,
-                Component.translatable(entry.labelKey),
-                panelX + SpacingTokens.L,
-                y,
-                if (selected) ColorTokens.TEXT_PRIMARY else ColorTokens.TEXT_SECONDARY,
-            )
         }
-
-        val breadcrumb = Component.translatable(
-            if (page == Page.APPEARANCE) "screen.databench.settings.appearance.breadcrumb"
-            else if (page == Page.KEYMAP) "screen.databench.settings.keymap.breadcrumb"
-            else "screen.databench.settings.editor.breadcrumb"
-        ).string
-        extractor.text(
-            font,
-            font.plainSubstrByWidth(breadcrumb, contentWidth - SpacingTokens.XL * 2),
-            contentX + SpacingTokens.XL,
-            contentY + 14,
-            ColorTokens.TEXT_PRIMARY,
+        list.active = true
+        addRenderableWidget(list)
+        footer(
+            Component.translatable("gui.ok"),
+            onPrimary = {
+                applySettings()
+                onClose()
+            },
+            onApply = ::applySettings,
         )
-
-        when (page) {
-            Page.APPEARANCE -> drawAppearance(extractor, mouseX, mouseY)
-            Page.EDITOR -> drawEditor(extractor, mouseX, mouseY)
-            Page.KEYMAP -> drawKeymapStatus(extractor)
-        }
-
-        message?.let {
-            extractor.text(
-                font,
-                it,
-                contentX + SpacingTokens.XL,
-                panelY + panelHeight - 74,
-                ColorTokens.TEXT_SECONDARY,
-            )
-        }
+        refresh()
+        setInitialFocus(list)
     }
 
-    private fun drawAppearance(
-        extractor: GuiGraphicsExtractor,
-        mouseX: Int,
-        mouseY: Int,
-    ) {
-        val rows = listOf(
-            "screen.databench.settings.theme" to
-                    Component.translatable("screen.databench.settings.theme.value").string,
-            "screen.databench.settings.show_names" to
-                    if (viewModel.state.layout.showStripeLabels) "✓" else "",
-            "screen.databench.settings.navigation" to
-                    Component.translatable(navigationKey()).string,
-            "screen.databench.settings.ui_scale" to
-                    "${(viewModel.state.uiScale * 100).roundToInt()}%",
-            "screen.databench.settings.reset_layout" to "",
-        )
-        rows.forEachIndexed { index, (label, value) ->
-            val y = appearanceRowY(index)
-            if (mouseX in contentX + SpacingTokens.XL..<contentX + contentWidth - 12 &&
-                mouseY in y - 3..<y + 16
+    private fun select(category: Page) {
+        page = category
+        capture = null
+        notice = null
+        if (search.value.isNotEmpty()) search.value = ""
+        else {
+            refresh()
+            list.reset()
+        }
+        setInitialFocus(list)
+    }
+
+    private fun text(id: String, vararg args: String) =
+        Component.translatable("screen.databench.settings.$id", *args).string
+
+    private fun settings(): List<Option> {
+        fun toggle(key: String, checked: Boolean, change: () -> Unit) =
+            Option(
+                key,
+                Component.translatable(if (checked) "options.on" else "options.off").string,
+                if (checked) ActionIcon.CHECK else ActionIcon.MINIMIZE,
+            ) { step ->
+                if (step == 0 || (step > 0) != checked) change()
+            }
+
+        fun <T> choice(
+            key: String,
+            value: T,
+            values: List<T>,
+            label: (T) -> String = { it.toString() },
+            change: (T) -> Unit,
+        ): Option {
+            val choices = if (value in values) values else values + value
+            val selected = choices.indexOf(value)
+            return Option(
+                key,
+                label(value),
+                ActionIcon.CHEVRON_DOWN,
+                choices.map(label),
+                selected,
             ) {
-                extractor.fill(
-                    contentX + SpacingTokens.L,
-                    y - 3,
-                    contentX + contentWidth - SpacingTokens.M,
-                    y + 16,
-                    ColorTokens.HOVER,
-                )
-            }
-            extractor.text(
-                font,
-                Component.translatable(label),
-                contentX + SpacingTokens.XL,
-                y,
-                ColorTokens.TEXT_PRIMARY,
-            )
-            if (value.isNotEmpty()) {
-                extractor.text(
-                    font,
-                    value,
-                    contentX + contentWidth - SpacingTokens.XL - font.width(value),
-                    y,
-                    ColorTokens.TEXT_SECONDARY,
-                )
-            }
-        }
-    }
-
-    private fun drawEditor(
-        extractor: GuiGraphicsExtractor,
-        mouseX: Int,
-        mouseY: Int,
-    ) {
-        val editor = viewModel.state.editor
-        val rows = listOf(
-            "screen.databench.settings.editor.tab_width" to
-                    editor.tabWidth.toString(),
-            "screen.databench.settings.editor.indentation" to
-                    Component.translatable(
-                        if (editor.indentationMode == IndentationMode.TABS) {
-                            "screen.databench.settings.editor.tabs"
-                        } else {
-                            "screen.databench.settings.editor.spaces"
-                        }
-                    ).string,
-            "screen.databench.settings.editor.line_numbers" to
-                    if (editor.showLineNumbers) "✓" else "",
-            "screen.databench.settings.editor.current_line" to
-                    if (editor.highlightCurrentLine) "✓" else "",
-            "screen.databench.settings.editor.whitespace" to
-                    Component.translatable(
-                        when (editor.whitespace) {
-                            WhitespaceDisplay.NONE -> "screen.databench.settings.editor.whitespace.none"
-                            WhitespaceDisplay.TRAILING -> "screen.databench.settings.editor.whitespace.trailing"
-                            WhitespaceDisplay.ALL -> "screen.databench.settings.editor.whitespace.all"
-                        }
-                    ).string,
-            "screen.databench.settings.editor.auto_pair" to
-                    if (editor.autoPair) "✓" else "",
-        )
-        rows.forEachIndexed { index, (label, value) ->
-            val y = appearanceRowY(index)
-            if (mouseX in contentX + SpacingTokens.XL..<contentX + contentWidth - 12 &&
-                mouseY in y - 3..<y + 16
-            ) {
-                extractor.fill(
-                    contentX + SpacingTokens.L,
-                    y - 3,
-                    contentX + contentWidth - SpacingTokens.M,
-                    y + 16,
-                    ColorTokens.HOVER,
-                )
-            }
-            extractor.text(
-                font,
-                Component.translatable(label),
-                contentX + SpacingTokens.XL,
-                y,
-                ColorTokens.TEXT_PRIMARY,
-            )
-            if (value.isNotEmpty()) {
-                extractor.text(
-                    font,
-                    value,
-                    contentX + contentWidth - SpacingTokens.XL - font.width(value),
-                    y,
-                    ColorTokens.TEXT_SECONDARY,
-                )
-            }
-        }
-    }
-
-    private fun drawKeymapStatus(extractor: GuiGraphicsExtractor) {
-        val conflicts = viewModel.state.actionStates.values
-                .filter { it.shortcut != null }
-                .groupBy { it.shortcut }
-                .filterValues { it.size > 1 }
-        val status = when {
-            captureAction != null -> message
-                ?: Component.translatable("screen.databench.settings.press").string
-
-            conflicts.isNotEmpty() -> Component.translatable(
-                "screen.databench.settings.conflicts",
-                conflicts.entries.joinToString(", ") { "${it.key} (${it.value.size})" },
-            ).string
-
-            else -> Component.translatable("screen.databench.settings.click_to_assign").string
-        }
-        extractor.text(
-            font,
-            status,
-            contentX + SpacingTokens.XL,
-            contentY + 40,
-            if (conflicts.isNotEmpty()) ColorTokens.ERROR else ColorTokens.TEXT_SECONDARY,
-        )
-    }
-
-    override fun mouseClicked(
-        event: MouseButtonEvent,
-        doubleClick: Boolean,
-    ): Boolean {
-        if (super.mouseClicked(event, doubleClick)) return true
-        val mx = event.x().toInt()
-        val my = event.y().toInt()
-
-        Page.entries.forEachIndexed { index, entry ->
-            if (mx in panelX..<panelX + leftWidth && my in categoryY(index) - 3..<categoryY(index) + 16) {
-                setPage(entry)
-                return true
+                change(choices[Math.floorMod(selected + it, choices.size)])
             }
         }
 
-        if (page == Page.APPEARANCE) {
-            val index = (0..4).firstOrNull { my in appearanceRowY(it) - 3..<appearanceRowY(it) + 16 }
-            when (index) {
-                1 -> viewModel.dispatch(
-                    WorkbenchIntent.SetStripeLabels(!viewModel.state.layout.showStripeLabels)
-                )
-
-                2 -> viewModel.dispatch(
-                    WorkbenchIntent.SetNavigationBar(nextNavigation())
-                )
-
-                3 -> viewModel.dispatch(
-                    WorkbenchIntent.SetUiScale(nextUiScale(viewModel.state.uiScale))
-                )
-
-                4 -> viewModel.resetLayout()
-            }
-            if (index != null) return true
-        }
-
-        if (page == Page.EDITOR) {
-            val index = (0..5).firstOrNull { my in appearanceRowY(it) - 3..<appearanceRowY(it) + 16 }
-            if (index != null) {
-                val editor = viewModel.state.editor
-                val updated = when (index) {
-                    0 -> editor.copy(tabWidth = nextTabWidth(editor.tabWidth))
-                    1 -> editor.copy(
-                        indentationMode = if (editor.indentationMode == IndentationMode.TABS) {
-                            IndentationMode.SPACES
-                        } else {
-                            IndentationMode.TABS
-                        }
-                    )
-
-                    2 -> editor.copy(showLineNumbers = !editor.showLineNumbers)
-                    3 -> editor.copy(highlightCurrentLine = !editor.highlightCurrentLine)
-                    4 -> editor.copy(whitespace = nextWhitespace(editor.whitespace))
-                    5 -> editor.copy(autoPair = !editor.autoPair)
-                    else -> editor
+        return listOf(
+            Option("theme", text("theme.value"), ActionIcon.SETTINGS, change = null),
+            toggle("notifications", showNotifications) { showNotifications = !showNotifications },
+            toggle("show_names", layout.showStripeLabels) {
+                layout = layout.copy(showStripeLabels = !layout.showStripeLabels)
+            },
+            choice(
+                "navigation",
+                layout.navigationBar,
+                NavigationBarPosition.entries,
+                {
+                    text("navigation.${it.name.lowercase()}")
+                },
+            ) { layout = layout.copy(navigationBar = it) },
+            choice("ui_scale", zoom, (5..20).map { it / 10f }, { "${(it * 100).roundToInt()}%" }) {
+                zoom = it
+            },
+            Option("reset_layout", "", ActionIcon.REVERT) { step ->
+                if (step == 0) {
+                    resetLayout = true
+                    layout = ToolWindowLayoutState()
+                    notice = text("layout_reset")
                 }
-                viewModel.dispatch(WorkbenchIntent.UpdateEditorSettings(updated))
-                return true
+            },
+            choice("editor.font_size", editor.fontSize, (7..18).toList()) {
+                editor = editor.copy(fontSize = it)
+            },
+            choice("editor.tab_width", editor.tabWidth, (1..8).toList()) {
+                editor = editor.copy(tabWidth = it)
+            },
+            choice(
+                "editor.indentation",
+                editor.indentationMode,
+                IndentationMode.entries,
+                {
+                    text("editor.${it.name.lowercase()}")
+                },
+            ) { editor = editor.copy(indentationMode = it) },
+            toggle("editor.line_numbers", editor.showLineNumbers) {
+                editor = editor.copy(showLineNumbers = !editor.showLineNumbers)
+            },
+            toggle("editor.current_line", editor.highlightCurrentLine) {
+                editor = editor.copy(highlightCurrentLine = !editor.highlightCurrentLine)
+            },
+            choice(
+                "editor.whitespace",
+                editor.whitespace,
+                WhitespaceDisplay.entries,
+                {
+                    text("editor.whitespace.${it.name.lowercase()}")
+                },
+            ) { editor = editor.copy(whitespace = it) },
+            toggle("editor.auto_pair", editor.autoPair) {
+                editor = editor.copy(autoPair = !editor.autoPair)
+            },
+            toggle("editor.soft_wrap", editor.softWrap) {
+                editor = editor.copy(softWrap = !editor.softWrap)
+            },
+            toggle("editor.inlay_hints", editor.showInlayHints) {
+                editor = editor.copy(showInlayHints = !editor.showInlayHints)
+            },
+            toggle("editor.macro_hints", editor.showMacroHints) {
+                editor = editor.copy(showMacroHints = !editor.showMacroHints)
+            },
+            toggle("editor.code_vision", editor.showCodeVision) {
+                editor = editor.copy(showCodeVision = !editor.showCodeVision)
+            },
+            choice(
+                "editor.completion_delay",
+                editor.completionDelay,
+                listOf(0, 100, 250, 500, 1000),
+                {
+                    if (it == 0) Component.translatable("options.off").string else "$it ms"
+                },
+            ) { editor = editor.copy(completionDelay = it) },
+        )
+    }
+
+    private fun refresh() {
+        val filter = query.trim()
+        reset.visible = page == Page.KEYMAP && filter.isEmpty()
+        val actions = viewModel.state.actionStates.values.map { state ->
+            val shortcut = when {
+                state.id in changedBindings -> changedBindings[state.id]?.displayName
+                resetKeymap -> KeymapDefaults.bindings[state.id]?.displayName
+                else -> state.shortcut
+            }
+            SearchResult(
+                SearchResultKind.ACTION,
+                state.action.label.toComponent().string,
+                shortcut,
+                actionId = state.id,
+                icon = state.action.icon ?: ActionIcon.CODE,
+            )
+        }
+        conflicts = actions.mapNotNull { it.subtitle }.groupingBy { it }.eachCount().filterValues {
+            it > 1
+        }.keys
+        plugins = if (page == Page.PLUGINS || filter.isNotEmpty()) {
+            preferences.entries.values.filter { plugin ->
+                filter.isEmpty() ||
+                        plugin.id.contains(filter, true) ||
+                        plugin.dependencies.any { it.contains(filter, true) } ||
+                        plugin.name.toComponent().string.contains(filter, true) ||
+                        plugin.description.toComponent().string.contains(filter, true)
+            }.associateBy { "plugin:${it.id}" }
+        } else emptyMap()
+        options = settings().associateBy { it.id }
+        items = buildList {
+            if (page == Page.APPEARANCE || page == Page.EDITOR || filter.isNotEmpty()) {
+                options.values.filter { option ->
+                    if (filter.isEmpty()) option.id.startsWith("editor.") == (page == Page.EDITOR)
+                    else text(option.id).contains(filter, true) ||
+                            option.value.contains(filter, true)
+                }.forEach { option ->
+                    add(
+                        SearchResult(
+                            SearchResultKind.ACTION,
+                            option.id,
+                            option.value,
+                            enabled = option.change != null,
+                            displayLabel = UiText.literal(text(option.id)),
+                            icon = option.icon,
+                        )
+                    )
+                }
+            }
+            plugins.forEach { (key, plugin) ->
+                val status = pluginStatus(plugin.id)
+                val icon = when (preferences.status(plugin.id)) {
+                    Status.FAILED -> ActionIcon.ERROR
+                    Status.ENABLED, Status.WILL_ENABLE -> ActionIcon.CHECK
+                    Status.DISABLED, Status.WILL_DISABLE -> ActionIcon.MINIMIZE
+                }
+                add(
+                    SearchResult(
+                        SearchResultKind.ACTION,
+                        key,
+                        status,
+                        enabled = plugin.failure == null,
+                        displayLabel = plugin.name,
+                        icon = icon,
+                    )
+                )
+            }
+            if (page == Page.KEYMAP || filter.isNotEmpty()) {
+                actions.filter {
+                    it.title.contains(filter, true) ||
+                            it.actionId.toString().contains(filter, true) ||
+                            it.subtitle.orEmpty().contains(filter, true)
+                }.sortedBy { it.title }.forEach {
+                    add(
+                        it.copy(
+                            icon = if (it.subtitle in conflicts) ActionIcon.WARNING else it.icon,
+                            subtitle = it.subtitle ?: text("unassigned"),
+                        )
+                    )
+                }
             }
         }
+        val bottom = if (plugins.isNotEmpty()) pluginY else infoY
+        list.place(mainX, rowTop, mainWidth, bottom - rowTop - SpacingTokens.M)
+    }
 
-        if (mx in panelX + panelWidth - 22..<panelX + panelWidth - 6 &&
-            my in panelY + 4..<panelY + 28
-        ) {
-            finish(commit = false)
+    private fun choose(option: Option) {
+        list.clampSelection()
+        val entries = option.choices.mapIndexed { index, value ->
+            PopupMenuItem(
+                UiText.literal(value),
+                icon = ActionIcon.CHECK.takeIf { index == option.selected },
+                onSelected = {
+                    option.change?.invoke(index - option.selected)
+                    refresh()
+                },
+            )
+        }
+        val bounds = SettingsDropdown.fit(
+            contentY,
+            footerY,
+            list.selectedTop,
+            list.selectedBottom,
+            entries.size,
+        )
+        val popup = PopupMenu(
+            0,
+            bounds.top,
+            entries,
+            font,
+            maxHeight = bounds.height,
+            maxWidth = mainWidth - SpacingTokens.L,
+            uiScale = { appliedUiScale },
+            initialSelection = option.selected,
+            onAction = {},
+            onDismiss = ::dismissPicker,
+        )
+        popup.x = mainX + mainWidth - popup.width - SpacingTokens.L
+        list.active = false
+        picker = addRenderableWidget(popup)
+        setInitialFocus(popup)
+    }
+
+    private fun dismissPicker() {
+        picker?.let(::removeWidget)
+        picker = null
+        list.active = true
+        setInitialFocus(list)
+    }
+
+    private fun activate(item: SearchResult, delta: Int = 0) {
+        capture = item.actionId
+        notice = null
+        if (capture == null) {
+            if (!item.enabled) return
+            val plugin = plugins[item.title]
+            if (plugin != null) {
+                if (delta != 0 && (delta > 0) == (plugin.id !in preferences.disabled)) return
+                val related = preferences.toggle(plugin.id)
+                if (related.isNotEmpty())
+                    notice = text("plugins.related", related.joinToString {
+                        it.name.toComponent().string
+                    })
+            } else {
+                val option = options[item.title] ?: return
+                if (delta == 0 && option.choices.isNotEmpty()) return choose(option)
+                option.change?.invoke(delta)
+            }
+            refresh()
+        } else {
+            notice = text("press_for", item.title)
+        }
+    }
+
+    private fun pluginStatus(id: String): String =
+        when (preferences.status(id)) {
+            Status.ENABLED -> Component.translatable("options.on").string
+            Status.DISABLED -> Component.translatable("options.off").string
+            Status.WILL_ENABLE -> text("plugins.enable")
+            Status.WILL_DISABLE -> text("plugins.disable")
+            Status.FAILED -> text("plugins.failed")
+        }
+
+    private fun drawPlugin(
+        plugin: PluginInfo,
+        extractor: GuiGraphicsExtractor,
+        mouseX: Int,
+        mouseY: Int,
+    ) {
+        extractor.fill(mainX, pluginY, mainX + mainWidth, pluginY + 1, ColorTokens.BORDER)
+        val left = mainX + SpacingTokens.M
+        val available = mainWidth - SpacingTokens.XL
+        val origin = text(if (plugin.bundled) "plugins.bundled" else "plugins.external")
+        val metadata = "${plugin.id}   ${plugin.version}  ·  $origin"
+        val description = plugin.description.toComponent()
+        val dependencies = plugin.dependencies.takeIf { it.isNotEmpty() }?.let {
+            val states = it.sorted().joinToString { id ->
+                val label = preferences.entries[id]?.name?.toComponent()?.string ?: id
+                "$label (${pluginStatus(id)})"
+            }
+            text("plugins.dependencies", states)
+        }
+        val y = pluginY + SpacingTokens.M
+        label(extractor, metadata, left, y, available, ColorTokens.TEXT_PRIMARY)
+        val lines = font.split(description, available).take(2)
+        lines.forEachIndexed { i, line ->
+            extractor.text(
+                font,
+                line,
+                left,
+                y + infoLineHeight * (i + 1),
+                ColorTokens.TEXT_SECONDARY,
+                false,
+            )
+        }
+        val detail = plugin.failure ?: dependencies
+        if (detail != null) {
+            label(
+                extractor,
+                detail,
+                left,
+                y + infoLineHeight * 3,
+                available,
+                if (plugin.failure != null) ColorTokens.ERROR else ColorTokens.TEXT_SECONDARY,
+            )
+        }
+        if (picker == null && mouseX in mainX..<mainX + mainWidth && mouseY in pluginY..<infoY) {
+            val all = listOfNotNull(metadata, description.string, dependencies, plugin.failure)
+            tooltip(extractor, Component.literal(all.joinToString("\n")), mouseX, mouseY)
+        }
+    }
+
+    override fun extractPageBackground(
+        extractor: GuiGraphicsExtractor,
+        mouseX: Int,
+        mouseY: Int,
+        partialTick: Float,
+    ) {
+        super.extractPageBackground(extractor, mouseX, mouseY, partialTick)
+        val edge = panelX + sidebar
+        val top = panelY + HEADER + 1
+        extractor.fill(panelX + 1, top, edge, footerY, ColorTokens.PANEL_SECONDARY)
+        extractor.fill(edge, top, edge + 1, footerY, ColorTokens.BORDER)
+        val caption = if (query.isBlank()) text("${page.id}.breadcrumb")
+        else Component.translatable("screen.databench.search.results").string
+        label(
+            extractor,
+            caption,
+            mainX + SpacingTokens.M,
+            contentY + SpacingTokens.M,
+            mainWidth - SpacingTokens.M,
+        )
+        val selected = items.getOrNull(list.selectedIndex)
+        selected?.takeIf { it.actionId == null }?.let { plugins[it.title] }?.let {
+            drawPlugin(it, extractor, mouseX, mouseY)
+        }
+        val warning = conflicts.isNotEmpty() && (page == Page.KEYMAP || selected?.actionId != null)
+        val status = when {
+            capture != null -> notice ?: text("press")
+            warning -> text("conflicts", conflicts.joinToString(", "))
+            notice != null -> notice.orEmpty()
+            selected?.title == "ui_scale" && kotlin.math.abs(appliedZoom - zoom) > 0.001f ->
+                text("zoom_limit", (appliedZoom * 100).roundToInt().toString())
+
+            selected?.actionId != null -> text("keymap_hint")
+            selected?.enabled == true -> text("adjust")
+            else -> ""
+        }
+        val color = when {
+            capture != null -> ColorTokens.LINK
+            warning -> ColorTokens.WARNING
+            else -> ColorTokens.TEXT_SECONDARY
+        }
+        label(extractor, status, mainX + SpacingTokens.M, infoY, mainWidth - SpacingTokens.M, color)
+        if (picker == null &&
+            status.isNotEmpty() &&
+            mouseX in mainX..<mainX + mainWidth &&
+            mouseY in infoY..<footerY &&
+            font.width(status) > mainWidth - SpacingTokens.M
+        ) tooltip(extractor, Component.literal(status), mouseX, mouseY)
+    }
+
+    override fun pageMoved(mouseX: Double, mouseY: Double) {
+        picker?.mouseMoved(mouseX, mouseY) ?: super.pageMoved(mouseX, mouseY)
+    }
+
+    override fun pageScrolled(
+        mouseX: Double,
+        mouseY: Double,
+        scrollX: Double,
+        scrollY: Double,
+    ): Boolean {
+        val popup = picker ?: return super.pageScrolled(mouseX, mouseY, scrollX, scrollY)
+        if (popup.isMouseOver(mouseX, mouseY)) popup.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
+        return true
+    }
+
+    override fun pageDragged(event: MouseButtonEvent, dragX: Double, dragY: Double): Boolean =
+        picker?.mouseDragged(event, dragX, dragY) ?: super.pageDragged(event, dragX, dragY)
+
+    override fun pageReleased(event: MouseButtonEvent): Boolean =
+        picker?.mouseReleased(event) ?: super.pageReleased(event)
+
+    override fun pageClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
+        picker?.let { popup ->
+            if (popup.isMouseOver(event.x(), event.y())) popup.mouseClicked(event, doubleClick)
+            else dismissPicker()
             return true
         }
-        return false
+        if (capture != null) {
+            capture = null
+            notice = null
+        }
+        val handled = super.pageClicked(event, doubleClick)
+        picker?.let {
+            isDragging = false
+            setInitialFocus(it)
+        }
+        if (handled && event.x() >= panelX && event.x() < panelX + sidebar &&
+            event.y() >= rowTop && event.y() < rowTop + Page.entries.size * SizeTokens.TREE_ROW
+        ) setInitialFocus(list)
+        return handled
     }
 
+    override fun charTyped(event: CharacterEvent): Boolean =
+        picker != null ||
+                capture != null ||
+                super.charTyped(event)
+
     override fun keyPressed(event: KeyEvent): Boolean {
-        val action = captureAction
+        picker?.let {
+            if (event.key() == GLFW.GLFW_KEY_TAB) dismissPicker() else it.keyPressed(event)
+            return true
+        }
+        val action = capture
         if (action != null) {
             if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
-                captureAction = null
-                message = null
+                capture = null
+                notice = null
                 return true
             }
             if (MinecraftShortcutAdapter.isModifier(event.key())) return true
             val gesture = MinecraftShortcutAdapter.toGesture(event.key(), event.modifiers())
             if (gesture == null) {
-                message = Component.translatable("screen.databench.settings.unsupported").string
+                notice = text("unsupported")
                 return true
             }
-            viewModel.setKeymapBinding(action, gesture)
-            captureAction = null
-            message = Component.translatable(
-                "screen.databench.settings.assigned",
-                gesture.displayName,
-            ).string
+            changedBindings[action] = gesture
+            capture = null
+            notice = text("assigned", gesture.displayName)
+            refresh()
             return true
         }
-        if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
-            finish(commit = false)
+        val ctrl = event.modifiers() and GLFW.GLFW_MOD_CONTROL != 0
+        if (ctrl && event.key() == GLFW.GLFW_KEY_TAB) {
+            val delta = if (event.modifiers() and GLFW.GLFW_MOD_SHIFT != 0) -1 else 1
+            select(Page.entries[Math.floorMod(page.ordinal + delta, Page.entries.size)])
             return true
+        }
+        if (event.key() == GLFW.GLFW_KEY_ESCAPE && search.value.isNotEmpty()) {
+            search.value = ""
+            setInitialFocus(search)
+            return true
+        }
+        if (ctrl && event.key() == GLFW.GLFW_KEY_F) {
+            setInitialFocus(search)
+            search.moveCursorToEnd(false)
+            search.setHighlightPos(0)
+            return true
+        }
+        if (search.isFocused &&
+            (event.key() == GLFW.GLFW_KEY_ENTER ||
+                    event.key() == GLFW.GLFW_KEY_KP_ENTER ||
+                    event.key() == GLFW.GLFW_KEY_DOWN)
+        ) {
+            setInitialFocus(list)
+            if (event.key() != GLFW.GLFW_KEY_DOWN) list.keyPressed(event)
+            return true
+        }
+        if (list.isFocused) {
+            if (event.key() == GLFW.GLFW_KEY_HOME || event.key() == GLFW.GLFW_KEY_END) {
+                list.select(if (event.key() == GLFW.GLFW_KEY_HOME) 0 else items.lastIndex)
+                return true
+            }
+            val current = items.getOrNull(list.selectedIndex)
+            if (event.key() == GLFW.GLFW_KEY_SPACE && current != null) {
+                activate(current)
+                return true
+            }
+            if (current != null && current.actionId == null &&
+                (event.key() == GLFW.GLFW_KEY_LEFT || event.key() == GLFW.GLFW_KEY_RIGHT)
+            ) {
+                activate(current, if (event.key() == GLFW.GLFW_KEY_LEFT) -1 else 1)
+                return true
+            }
+            val id = current?.actionId
+            if (id != null &&
+                (event.key() == GLFW.GLFW_KEY_DELETE || event.key() == GLFW.GLFW_KEY_BACKSPACE)
+            ) {
+                changedBindings[id] =
+                    if (event.key() == GLFW.GLFW_KEY_DELETE) null else KeymapDefaults.bindings[id]
+                refresh()
+                return true
+            }
         }
         return super.keyPressed(event)
     }
 
-    override fun onClose() {
-        finish(commit = false)
-    }
-
-    override fun isPauseScreen(): Boolean =
-        false
-
-    private fun setPage(next: Page) {
-        page = next
-        keymapList.visible = next == Page.KEYMAP
-        keymapReset?.visible = next == Page.KEYMAP
-        captureAction = null
-        message = null
-        if (next == Page.KEYMAP) refreshKeymap()
-    }
-
-    private fun refreshKeymap() {
-        keymapList.setRowsProvider(::keymapRows)
-    }
-
-    private fun keymapRows(): List<ToolWindowRow> {
-        val conflicts = viewModel.state.actionStates.values
-                .filter { it.shortcut != null }
-                .groupBy { it.shortcut }
-                .filterValues { it.size > 1 }
-                .keys
-        return viewModel.state.actionStates.values
-                .filter {
-                    query.isBlank() ||
-                            it.action.label.toComponent().string.contains(
-                                query,
-                                ignoreCase = true
-                            ) ||
-                            it.id.value.contains(query, ignoreCase = true)
-                }
-                .sortedBy { it.action.label.key }
-                .map { action ->
-                    val conflict = action.shortcut != null && action.shortcut in conflicts
-                    ToolWindowRow(
-                        label = action.action.label,
-                        detail = action.shortcut
-                            ?: Component.translatable("screen.databench.settings.unassigned").string,
-                        icon = action.action.icon,
-                        enabled = true,
-                        actionId = action.id,
-                        severity = if (conflict) {
-                            top.likoslupus.databench.presentation.state.MessageSeverity.ERROR
-                        } else {
-                            top.likoslupus.databench.presentation.state.MessageSeverity.INFO
-                        },
-                    )
-                }
-    }
-
-    private fun categoryY(index: Int): Int =
-        panelY + titleHeight + 70 + index * 24
-
-    private fun appearanceRowY(index: Int): Int =
-        contentY + 48 + index * 24
-
-    private fun nextUiScale(current: Float): Float {
-        val levels = (5..20).map { it / 10f }
-        return levels.firstOrNull { it > current + 0.001f } ?: levels.first()
-    }
-
-    private fun navigationKey(): String =
-        when (viewModel.state.layout.navigationBar) {
-            NavigationBarPosition.STATUS -> "screen.databench.settings.navigation.status"
-            NavigationBarPosition.TOP -> "screen.databench.settings.navigation.top"
-            NavigationBarPosition.HIDDEN -> "screen.databench.settings.navigation.hidden"
+    private fun applySettings() {
+        if (resetLayout) viewModel.resetLayout()
+        if (layout.showStripeLabels != viewModel.state.layout.showStripeLabels) {
+            viewModel.dispatch(WorkbenchIntent.SetStripeLabels(layout.showStripeLabels))
         }
-
-    private fun nextNavigation(): NavigationBarPosition =
-        when (viewModel.state.layout.navigationBar) {
-            NavigationBarPosition.STATUS -> NavigationBarPosition.TOP
-            NavigationBarPosition.TOP -> NavigationBarPosition.HIDDEN
-            NavigationBarPosition.HIDDEN -> NavigationBarPosition.STATUS
+        if (layout.navigationBar != viewModel.state.layout.navigationBar) {
+            viewModel.dispatch(WorkbenchIntent.SetNavigationBar(layout.navigationBar))
         }
-
-    private fun nextTabWidth(current: Int): Int =
-        when (current) {
-            2 -> 4
-            4 -> 8
-            else -> 2
-        }
-
-    private fun nextWhitespace(current: WhitespaceDisplay): WhitespaceDisplay =
-        when (current) {
-            WhitespaceDisplay.NONE -> WhitespaceDisplay.TRAILING
-            WhitespaceDisplay.TRAILING -> WhitespaceDisplay.ALL
-            WhitespaceDisplay.ALL -> WhitespaceDisplay.NONE
-        }
-
-    private fun captureBaseline() {
-        initialShowNames = viewModel.state.layout.showStripeLabels
-        initialNavigation = viewModel.state.layout.navigationBar
-        initialEditor = viewModel.state.editor
-        initialUiScale = viewModel.state.uiScale
-    }
-
-    private fun finish(commit: Boolean) {
-        if (commit) {
-            captureBaseline()
-        } else {
-            if (viewModel.state.layout.showStripeLabels != initialShowNames) {
-                viewModel.dispatch(WorkbenchIntent.SetStripeLabels(initialShowNames))
-            }
-            if (viewModel.state.layout.navigationBar != initialNavigation) {
-                viewModel.dispatch(WorkbenchIntent.SetNavigationBar(initialNavigation))
-            }
-            if (viewModel.state.editor != initialEditor) {
-                viewModel.dispatch(WorkbenchIntent.UpdateEditorSettings(initialEditor))
-            }
-            if (viewModel.state.uiScale != initialUiScale) {
-                viewModel.dispatch(WorkbenchIntent.SetUiScale(initialUiScale))
+        if (editor != viewModel.state.editor)
+            viewModel.dispatch(WorkbenchIntent.UpdateEditorSettings(editor))
+        if (zoom != viewModel.state.uiScale) viewModel.dispatch(WorkbenchIntent.SetUiScale(zoom))
+        if (showNotifications != viewModel.state.showNotifications)
+            viewModel.configureNotifications(showNotifications)
+        if (resetKeymap) viewModel.resetAllKeymap()
+        changedBindings.forEach { (action, binding) ->
+            when {
+                binding == KeymapDefaults.bindings[action] -> viewModel.resetKeymap(action)
+                binding == null -> viewModel.clearKeymapBinding(action)
+                else -> viewModel.setKeymapBinding(action, binding)
             }
         }
-        minecraft.execute { minecraft.setScreen(back) }
+        if (preferences.disabled != viewModel.plugins.disabled) {
+            viewModel.configurePlugins(preferences.disabled)
+            preferences.sync()
+        }
+        resetLayout = false
+        resetKeymap = false
+        changedBindings.clear()
+        capture = null
+        notice = text("applied")
+        refresh()
     }
 
+}
+
+internal data class SettingsDropdown(val top: Int, val height: Int) {
+
+    companion object {
+
+        fun fit(
+            top: Int,
+            bottom: Int,
+            rowTop: Int,
+            rowBottom: Int,
+            choices: Int,
+        ): SettingsDropdown {
+            val above = rowTop - top
+            val below = bottom - rowBottom
+            val inset = SpacingTokens.S * 2
+            val row = SizeTokens.TREE_ROW
+            val visible = choices.coerceIn(1, 10)
+            val upwards = below < visible * row + inset && above > below
+            val available = if (upwards) above else below
+            val count = ((available - inset) / row).coerceIn(1, visible)
+            val height = count * row + inset
+            return SettingsDropdown(if (upwards) rowTop - height else rowBottom, height)
+        }
+    }
 }

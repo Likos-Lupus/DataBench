@@ -47,6 +47,7 @@ sourceSets["main"].apply {
     kotlin.setSrcDirs(
         listOf(
             rootProject.file("modules/common/src/main/kotlin"),
+            rootProject.file("modules/common/src/$minecraftVersion/kotlin"),
             rootProject.file("platform/neoforge/src/main/kotlin"),
         )
     )

@@ -4,10 +4,13 @@ import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.network.chat.Component
 import top.likoslupus.databench.client.render.FontMetricsCache
-import top.likoslupus.databench.client.theme.ColorTokens
-import top.likoslupus.databench.client.theme.TextRole
-import top.likoslupus.databench.client.theme.Typography
+import top.likoslupus.databench.client.theme.*
+import top.likoslupus.databench.client.widget.ScrollTrack
+import top.likoslupus.databench.client.widget.ellipsize
 import top.likoslupus.databench.core.document.LineIndex
+import top.likoslupus.databench.core.document.TextRange
+import top.likoslupus.databench.language.diagnostics.DiagnosticSeverity
+import top.likoslupus.databench.presentation.action.ActionIcon
 import top.likoslupus.databench.presentation.editor.*
 import top.likoslupus.databench.presentation.settings.WhitespaceDisplay
 
@@ -15,7 +18,46 @@ data class EditorRow(
     val line: Int,
     val top: Int,
     val layout: EditorLineLayout,
-)
+    val start: Int = 0,
+    val end: Int = layout.logical.length,
+) {
+
+    val shift: Int get() = layout.xOf(start)
+
+    val isLast: Boolean get() = end == layout.logical.length
+
+    val width: Int get() = layout.xOf(end) - shift
+
+    fun contains(column: Int) =
+        column in start..<end || column == end && isLast
+
+    internal fun inlayStart(textLeft: Int, textRight: Int, scrollX: Int, hintWidth: Int): Int? {
+        if (!isLast || hintWidth <= 0) return null
+        val endX = textLeft + width - scrollX
+        val start = endX + SpacingTokens.L
+        return start.takeIf { endX >= textLeft && start + hintWidth <= textRight }
+    }
+
+    fun columnAt(x: Int): Int {
+        val result = layout.offsetAtX(x + shift).coerceIn(start, end)
+        if (result != end || isLast || end <= start) return result
+        return layout.logical.offsetByCodePoints(end, -1)
+    }
+
+}
+
+data class ProblemMarker(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val offset: Int,
+) {
+
+    fun contains(x: Int, y: Int) =
+        x in left..<right && y in top..<bottom
+
+}
 
 data class EditorFoldMarker(
     val regionId: String,
@@ -47,17 +89,30 @@ data class EditorGeometry(
     val index: LineIndex,
     val scrollLine: Int,
     val scrollX: Int,
+    val problems: List<ProblemMarker> = emptyList(),
+    val analysis: EditorAnalysis = EditorAnalysis.EMPTY,
+    val navigation: List<EditorNavigationMarker> = emptyList(),
+    val documentVersion: Long = analysis.version,
+    val commandLinks: (Int) -> List<CommandWikiLink> = { emptyList() },
 ) {
 
-    fun rowAtY(mouseY: Int): EditorRow? =
-        rows.firstOrNull { mouseY >= it.top && mouseY < it.top + lineHeight }
-            ?: rows.lastOrNull()
+    fun rowAtY(mouseY: Int): EditorRow? {
+        if (rows.isEmpty()) return null
+        val index = (mouseY - contentTop) / lineHeight
+        return rows[index.coerceIn(rows.indices)]
+    }
 
     fun offsetAt(mouseX: Int, mouseY: Int): Int {
         val row = rowAtY(mouseY) ?: return 0
         val x = (mouseX - textLeft + scrollX).coerceAtLeast(0)
-        val column = row.layout.offsetAtX(x)
+        val column = row.columnAt(x)
         return index.offsetOf(row.line, column)
+    }
+
+    fun rowForOffset(offset: Int): EditorRow? {
+        val line = index.lineOf(offset)
+        val column = index.columnOf(offset)
+        return rows.firstOrNull { it.line == line && it.contains(column) }
     }
 
     fun rowFor(line: Int): EditorRow? =
@@ -68,11 +123,8 @@ data class EditorGeometry(
             ?: (contentTop + (line - scrollLine) * lineHeight)
 
     fun xFor(offset: Int): Int {
-        val line = index.lineOf(offset)
-        val row = rowFor(line)
-        val local = offset - index.lineStart(line)
-        val x = row?.layout?.xOf(local)
-            ?: (local * 6)
+        val row = rowForOffset(offset) ?: return textLeft
+        val x = row.layout.xOf(index.columnOf(offset)) - row.shift
         return textLeft + x - scrollX
     }
 
@@ -85,8 +137,78 @@ class EditorRenderer(
 
     val layoutEngine = EditorLayoutEngine(metrics)
 
-    val lineHeight: Int = Typography.lineHeight(TextRole.CODE, font.lineHeight)
-    val spaceWidth: Int = metrics.width(' '.code)
+    val lineHeight: Int =
+        maxOf(SizeTokens.ICON_NORMAL, Typography.lineHeight(TextRole.CODE, font.lineHeight))
+    val spaceWidth: Int = layoutEngine.spaceWidth
+    private val baseline = (lineHeight - font.lineHeight) / 2
+    private var lineMap: FoldedLines? = null
+
+    private data class ViewportKey(
+        val lines: FoldedLines,
+        val index: LineIndex,
+        val wrapWidth: Int?,
+        val tabWidth: Int,
+        val version: Long,
+    )
+
+    private var viewportKey: ViewportKey? = null
+    private var visualRows: VisualRows? = null
+
+    internal fun visibleLines(state: EditorViewState, index: LineIndex): FoldedLines {
+        val previous = lineMap
+        if (previous != null &&
+            previous.folding === state.folding &&
+            previous.lineCount == index.lineCount
+        )
+            return previous
+        return FoldedLines(index.lineCount, state.folding).also { lineMap = it }
+    }
+
+    internal fun viewport(state: EditorViewState, index: LineIndex, width: Int): VisualRows {
+        val wrapWidth = if (state.settings.softWrap)
+            (textWidth(width, index.lineCount, state) - 1).coerceAtLeast(1)
+        else null
+        val key = ViewportKey(
+            visibleLines(state, index),
+            index,
+            wrapWidth,
+            state.settings.tabWidth,
+            state.documentVersion,
+        )
+        if (key == viewportKey) visualRows?.let { return it }
+        val text = state.snapshot.text
+        return VisualRows(key.lines, index, wrapWidth) { line ->
+            layoutEngine.layout(key.version, line, index.lineText(text, line), key.tabWidth)
+        }.also {
+            viewportKey = key
+            visualRows = it
+        }
+    }
+
+    fun rowCount(height: Int) =
+        ((height - SpacingTokens.L) / lineHeight).coerceAtLeast(1)
+
+    fun textWidth(width: Int, lineCount: Int, state: EditorViewState) =
+        (width - gutterWidth(
+            width,
+            lineCount,
+            state,
+        ) - RIGHT_MARGIN - SpacingTokens.S).coerceAtLeast(1)
+
+    internal fun track(
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        state: EditorViewState,
+        index: LineIndex,
+    ): ScrollTrack {
+        val visual = viewport(state, index, width)
+        val page = rowCount(height)
+        val top = visual.clampTop(visual.position(state.scrollLine, state.scrollSegment), page)
+        if (state.settings.softWrap) visual.step(top, page - 1)
+        return ScrollTrack(x + width, y, height, page, visual.rowCount, visual.ordinal(top))
+    }
 
     fun render(
         extractor: GuiGraphicsExtractor,
@@ -100,94 +222,31 @@ class EditorRenderer(
         caretVisible: Boolean,
         mouseX: Int,
         mouseY: Int,
+        control: Boolean = false,
     ): EditorGeometry {
         val index = viewModel.controller.lineIndex()
-        val text = state.snapshot.text
-        val contentTop = y + 4
-        val contentBottom = y + height - 4
-        val gutterWidth = gutterWidth(index.lineCount, state)
-        val textLeft = x + gutterWidth + 4
-        val textRight = x + width - 4
-        val maximumRows = ((contentBottom - contentTop) / lineHeight).coerceAtLeast(1)
-        val tabWidth = state.settings.tabWidth
-
-        val scrollLine = state.scrollLine.coerceIn(
-            0,
-            (index.lineCount - 1).coerceAtLeast(0)
-        )
-        val rows = visibleRows(
-            state,
-            index,
-            scrollLine,
-            maximumRows,
-            contentTop,
-            lineHeight,
-            text,
-            tabWidth,
-        )
+        val contentTop = y + SpacingTokens.S
+        val contentBottom = maxOf(contentTop + 1, y + height - SpacingTokens.S)
+        val textRight = maxOf(x + 1, x + width - RIGHT_MARGIN)
+        val textLeft =
+            minOf(textRight - 1, x + gutterWidth(width, index.lineCount, state) + SpacingTokens.S)
+        val gutterRight = maxOf(x, textLeft - SpacingTokens.S)
+        val track = track(x, y, width, height, state, index)
+        val viewport = viewport(state, index, width)
+        val lines = viewport.lines
+        val first = viewport.fromRow(track.offset)
+        val scrollLine = first.line
+        val rows = buildList {
+            var row = first
+            for (i in 0 until rowCount(height)) {
+                add(viewport.row(row, contentTop + i * lineHeight))
+                row = viewport.step(row, 1, false) ?: break
+            }
+        }
+        val problems = ArrayList<ProblemMarker>()
+        val navigation = ArrayList<EditorNavigationMarker>()
         val foldMarkers = ArrayList<EditorFoldMarker>()
-        val regionsByLine = state.folding.regions.associateBy { it.startLine }
-        val gutterRight = x + gutterWidth
-
-        extractor.fill(
-            x, y,
-            x + width, y + height,
-            ColorTokens.EDITOR
-        )
-        extractor.fill(
-            x, y,
-            x + width, contentTop,
-            ColorTokens.PANEL
-        )
-        drawGutter(
-            extractor,
-            x,
-            contentTop,
-            contentBottom,
-            gutterWidth,
-            rows,
-            state,
-            index,
-            regionsByLine,
-            foldMarkers,
-        )
-        drawContent(
-            extractor,
-            text,
-            index,
-            textLeft,
-            textRight,
-            contentTop,
-            contentBottom,
-            rows,
-            state,
-            viewModel,
-            tabWidth,
-            regionsByLine,
-        )
-
-        if (focused && caretVisible) {
-            drawCarets(
-                extractor,
-                state,
-                index,
-                rows,
-                textLeft,
-                textRight,
-                contentTop,
-                contentBottom,
-            )
-        }
-        if (state.readOnly) {
-            drawReadOnlyBadge(extractor, x, y, width, height)
-        }
-
-        extractor.fill(
-            gutterRight - 1, contentTop,
-            gutterRight, contentBottom,
-            ColorTokens.BORDER,
-        )
-        return EditorGeometry(
+        val geometry = EditorGeometry(
             x = x,
             y = y,
             width = width,
@@ -200,10 +259,85 @@ class EditorRenderer(
             lineHeight = lineHeight,
             rows = rows,
             foldMarkers = foldMarkers,
+            problems = problems,
+            navigation = navigation,
+            analysis = state.analysis,
+            documentVersion = state.documentVersion,
+            commandLinks = viewModel::commandLinks,
             index = index,
             scrollLine = scrollLine,
             scrollX = state.scrollX,
         )
+        extractor.enableScissor(x, y, x + width, y + height)
+        extractor.fill(x, y, x + width, y + height, ColorTokens.EDITOR)
+        extractor.fill(x, y, gutterRight, y + height, ColorTokens.GUTTER)
+        if (focused && state.settings.highlightCurrentLine) {
+            val column = index.columnOf(state.selections.primary.caret)
+            rows.firstOrNull { it.line == state.primaryLine && it.contains(column) }?.let { row ->
+                extractor.fill(
+                    x,
+                    row.top,
+                    textRight,
+                    row.top + lineHeight,
+                    ColorTokens.CURRENT_LINE,
+                )
+            }
+        }
+        drawGutter(
+            extractor,
+            x,
+            gutterRight,
+            rows,
+            state,
+            lines.regions,
+            foldMarkers,
+            mouseX,
+            mouseY,
+        )
+        drawProblems(
+            extractor,
+            x,
+            textRight,
+            gutterRight,
+            rows,
+            state,
+            index,
+            viewport,
+            track,
+            problems,
+        )
+        drawContent(
+            extractor,
+            index,
+            textLeft,
+            textRight,
+            contentTop,
+            contentBottom,
+            rows,
+            state,
+            viewModel,
+            lines.regions,
+            foldMarkers,
+            navigation,
+            mouseX,
+            mouseY,
+            if (control) geometry.textMarkerAt(mouseX, mouseY)?.link?.range else null,
+        )
+        if (focused && caretVisible) {
+            drawCarets(
+                extractor,
+                state,
+                index,
+                rows,
+                textLeft,
+                textRight,
+                contentTop,
+                contentBottom,
+            )
+        }
+        track.draw(extractor, track.contains(mouseX, mouseY))
+        extractor.disableScissor()
+        return geometry
     }
 
     fun layoutFor(
@@ -258,134 +392,169 @@ class EditorRenderer(
     fun maximumScrollLine(index: LineIndex): Int =
         (index.lineCount - 1).coerceAtLeast(0)
 
-    private fun visibleRows(
-        state: EditorViewState,
-        index: LineIndex,
-        scrollLine: Int,
-        maximumRows: Int,
-        contentTop: Int,
-        lineHeight: Int,
-        text: String,
-        tabWidth: Int,
-    ): List<EditorRow> {
-        if (index.lineCount == 0)
-            return emptyList()
-
-        val hidden = state.folding.regions
-                .filter { it.id in state.folding.collapsed }
-                .sortedBy { it.startLine }
-        val rows = ArrayList<EditorRow>(maximumRows)
-        var line = scrollLine.coerceIn(0, index.lineCount - 1)
-        var rowIndex = 0
-        while (line < index.lineCount && rows.size < maximumRows) {
-            val region = hidden.firstOrNull { line > it.startLine && line <= it.endLine }
-            if (region != null) {
-                line = region.endLine + 1
-                continue
-            }
-
-            val layout = layoutEngine.layout(
-                state.documentVersion,
-                line,
-                index.lineText(text, line),
-                tabWidth,
-            )
-            rows += EditorRow(line, contentTop + rowIndex * lineHeight, layout)
-            rowIndex++
-            line++
-        }
-
-        return rows
-    }
-
     private fun gutterWidth(
+        width: Int,
         lineCount: Int,
         state: EditorViewState,
     ): Int {
         val digits = maxOf(3, lineCount.toString().length)
         val numberWidth = if (state.settings.showLineNumbers) {
-            metrics.width('0'.code) * digits + 8
+            metrics.width('0'.code) * digits + SpacingTokens.S
         } else {
             0
         }
-        return numberWidth + 14
+        val available = (width - RIGHT_MARGIN - SpacingTokens.S).coerceAtLeast(0)
+        val folds = if (state.folding.regions.isEmpty()) 0 else SizeTokens.ICON_NORMAL
+        val markers = SizeTokens.ICON_SMALL + SpacingTokens.S * 2 + folds
+        return minOf(numberWidth + markers, available / 2)
     }
 
     private fun drawGutter(
         extractor: GuiGraphicsExtractor,
         x: Int,
-        contentTop: Int,
-        contentBottom: Int,
-        gutterWidth: Int,
+        gutterRight: Int,
         rows: List<EditorRow>,
         state: EditorViewState,
-        index: LineIndex,
-        regionsByLine: Map<Int, FoldRegion>,
+        regions: Map<Int, FoldRegion>,
         markers: MutableList<EditorFoldMarker>,
+        mouseX: Int,
+        mouseY: Int,
     ) {
-        val gutterRight = x + gutterWidth
-        extractor.fill(
-            x, contentTop,
-            gutterRight, contentBottom,
-            ColorTokens.GUTTER
-        )
-        val numberRight = gutterRight - 14
-        rows.forEach { row ->
-            val region = regionsByLine[row.line]
-            val collapsed = region != null && region.id in state.folding.collapsed
-            val current = row.line == state.primaryLine
+        val showFolds = regions.isNotEmpty() &&
+                gutterRight - x >= SizeTokens.ICON_NORMAL + SizeTokens.ICON_SMALL + SpacingTokens.S
+        val numberRight =
+            gutterRight - SpacingTokens.S - if (showFolds) SizeTokens.ICON_NORMAL else 0
+        val numberLeft = x + SizeTokens.ICON_SMALL + SpacingTokens.S
+        for (row in rows) {
+            if (row.start != 0) {
+                if (numberRight - numberLeft >= SizeTokens.ICON_SMALL) {
+                    IconRenderer.draw(
+                        extractor,
+                        ActionIcon.CHEVRON_RIGHT,
+                        numberRight - SizeTokens.ICON_SMALL,
+                        row.top + (lineHeight - SizeTokens.ICON_SMALL) / 2,
+                        SizeTokens.ICON_SMALL,
+                        ColorTokens.LINE_NUMBER,
+                    )
+                }
+                continue
+            }
             if (state.settings.showLineNumbers) {
                 val number = (row.line + 1).toString()
-                extractor.text(
+                val left = numberRight - metrics.width(number)
+                if (left >= numberLeft) extractor.text(
                     font,
                     number,
-                    numberRight - metrics.width(number),
-                    row.top + 1,
-                    if (current) ColorTokens.TEXT_PRIMARY else ColorTokens.TEXT_SECONDARY,
+                    left,
+                    row.top + baseline,
+                    if (row.line == state.primaryLine) {
+                        ColorTokens.ACTIVE_LINE_NUMBER
+                    } else {
+                        ColorTokens.LINE_NUMBER
+                    },
+                    false,
                 )
             }
-            if (region != null && region.endLine > region.startLine) {
-                drawFoldMarker(
+            if (!showFolds) continue
+            val region = regions[row.line] ?: continue
+            if (region.endLine <= region.startLine) continue
+            val collapsed = region.id in state.folding.collapsed
+            val marker = EditorFoldMarker(
+                region.id,
+                collapsed,
+                gutterRight - SizeTokens.ICON_NORMAL,
+                row.top,
+                gutterRight,
+                row.top + lineHeight,
+            )
+            markers += marker
+            if (marker.contains(mouseX, mouseY)) {
+                Surface.fill(
                     extractor,
-                    gutterRight,
+                    marker.x1,
                     row.top,
-                    collapsed,
-                )
-                markers += EditorFoldMarker(
-                    regionId = region.id,
-                    collapsed = collapsed,
-                    x1 = gutterRight - 12, y1 = row.top + 2,
-                    x2 = gutterRight - 2, y2 = row.top + lineHeight - 2,
+                    SizeTokens.ICON_NORMAL,
+                    lineHeight,
+                    ColorTokens.HOVER,
                 )
             }
+            IconRenderer.draw(
+                extractor,
+                if (collapsed) ActionIcon.CHEVRON_RIGHT else ActionIcon.CHEVRON_DOWN,
+                marker.x1 + SpacingTokens.XS,
+                row.top + (lineHeight - SizeTokens.ICON_SMALL) / 2,
+                SizeTokens.ICON_SMALL,
+            )
         }
     }
 
-    private fun drawFoldMarker(
+    private fun drawProblems(
         extractor: GuiGraphicsExtractor,
+        x: Int,
+        textRight: Int,
         gutterRight: Int,
-        top: Int,
-        collapsed: Boolean,
+        rows: List<EditorRow>,
+        state: EditorViewState,
+        index: LineIndex,
+        viewport: VisualRows,
+        track: ScrollTrack,
+        markers: MutableList<ProblemMarker>,
     ) {
-        val centerX = gutterRight - 7
-        val centerY = top + lineHeight / 2
-        extractor.fill(
-            centerX - 2, centerY - 1,
-            centerX + 3, centerY,
-            ColorTokens.TEXT_SECONDARY
-        )
-        if (collapsed) {
+        val diagnostics = state.analysis.diagnostics
+        if (diagnostics.isEmpty()) return
+        for (row in rows) {
+            if (gutterRight - x < SizeTokens.ICON_SMALL + SpacingTokens.XS) break
+            val issue = diagnostics[row.line]?.firstOrNull {
+                row.contains(index.columnOf(it.range!!.start))
+            } ?: continue
+            val icon = when (issue.severity) {
+                DiagnosticSeverity.ERROR -> ActionIcon.ERROR
+                DiagnosticSeverity.WARNING -> ActionIcon.WARNING
+                DiagnosticSeverity.INFO -> ActionIcon.INFO
+            }
+            val left = x + SpacingTokens.XS
+            IconRenderer.draw(
+                extractor,
+                icon,
+                left,
+                row.top + (lineHeight - SizeTokens.ICON_SMALL) / 2,
+                SizeTokens.ICON_SMALL,
+            )
+            markers += ProblemMarker(
+                x,
+                row.top,
+                left + SizeTokens.ICON_SMALL,
+                row.top + lineHeight,
+                issue.range!!.start,
+            )
+        }
+        val bins = diagnostics.entries.groupBy { (line, _) ->
+            val ordinal = viewport.ordinal(RowPosition(line))
+            track.top + ((track.height - SpacingTokens.S).coerceAtLeast(0).toLong() * ordinal /
+                    maxOf(track.total, track.visible)).toInt()
+        }
+        for ((top, entries) in bins) {
+            val issue = entries.minBy { it.value.first().severity }.value.first()
+            val left = textRight + 1
             extractor.fill(
-                centerX, centerY - 3,
-                centerX + 1, centerY + 2,
-                ColorTokens.TEXT_SECONDARY
+                left,
+                top,
+                left + SpacingTokens.M,
+                top + 3,
+                EditorTokenPalette.color(issue.severity),
+            )
+            markers += ProblemMarker(
+                left,
+                top - 1,
+                left + SpacingTokens.M,
+                top + 4,
+                issue.range!!.start,
             )
         }
     }
 
     private fun drawContent(
         extractor: GuiGraphicsExtractor,
-        text: String,
         index: LineIndex,
         textLeft: Int,
         textRight: Int,
@@ -394,111 +563,188 @@ class EditorRenderer(
         rows: List<EditorRow>,
         state: EditorViewState,
         viewModel: EditorViewModel,
-        tabWidth: Int,
         regionsByLine: Map<Int, FoldRegion>,
+        markers: MutableList<EditorFoldMarker>,
+        navigation: MutableList<EditorNavigationMarker>,
+        mouseX: Int,
+        mouseY: Int,
+        linkRange: TextRange?,
     ) {
         val decorationsByLine = indexDecorations(state.decorations, index)
-        extractor.enableScissor(
-            textLeft, contentTop,
-            textRight, contentBottom
-        )
+        val caret = state.selections.primary.caret
+        val identity = if (state.selections.primary.isEmpty) state.analysis.spans[state.primaryLine]
+                ?.firstOrNull { caret in it.range.start..it.range.end }?.identity else null
+        extractor.enableScissor(textLeft, contentTop, textRight, contentBottom)
         rows.forEach { row ->
             val lineStart = index.lineStart(row.line)
-            val contentEnd = index.lineContentEnd(row.line)
-            val lineEnd = index.lineEndIncludingEol(row.line)
             val layout = row.layout
             val top = row.top
-
-            if (state.settings.highlightCurrentLine && row.line == state.primaryLine) {
-                extractor.fill(
-                    textLeft, top,
-                    textRight, top + lineHeight,
-                    ColorTokens.CURRENT_LINE_OVERLAY,
-                )
+            val left = textLeft - state.scrollX - row.shift
+            val start = lineStart + row.start
+            val end = lineStart + row.end
+            fun fill(range: TextRange, color: Int, eol: Boolean = false) {
+                val from = maxOf(range.start, start)
+                val to = minOf(range.end, end)
+                val newline = eol && row.isLast && range.end > end && range.start <= end
+                if (from >= to && !newline) return
+                val fromX = (left + layout.xOf(from - lineStart)).coerceIn(textLeft, textRight)
+                val toX =
+                    (left + layout.xOf(to - lineStart) + if (newline) spaceWidth else 0).coerceIn(
+                        textLeft,
+                        textRight
+                    )
+                if (fromX < toX) extractor.fill(fromX, top, toX, top + lineHeight, color)
             }
-
-            state.selections.selections.forEach { selection ->
-                val start = maxOf(selection.start, lineStart)
-                val end = minOf(selection.end, lineEnd)
-                if (start < end) {
-                    val startColumn = (start - lineStart).coerceIn(0, layout.logical.length)
-                    val endColumn = (minOf(end, contentEnd) - lineStart)
-                            .coerceIn(startColumn, layout.logical.length)
-                    val startX = textLeft + layout.xOf(startColumn) - state.scrollX
-                    val endX = if (end > contentEnd) {
-                        textLeft + layout.width - state.scrollX + 2
-                    } else {
-                        textLeft + layout.xOf(endColumn) - state.scrollX
-                    }
-                    val clippedStart = startX.coerceIn(textLeft, textRight)
-                    val clippedEnd = maxOf(endX, startX + 1).coerceIn(textLeft, textRight)
-                    if (clippedStart < clippedEnd) {
-                        extractor.fill(
-                            clippedStart,
-                            top,
-                            clippedEnd,
-                            top + lineHeight,
-                            ColorTokens.TEXT_SELECTION,
-                        )
-                    }
+            if (row.start == 0) {
+                val indent = layout.logical.indexOfFirst { !it.isWhitespace() }.let {
+                    if (it < 0)
+                        layout.width
+                    else layout.xOf(it)
+                }
+                val tab = state.settings.tabWidth * spaceWidth
+                val firstGuide = (state.scrollX / tab + 1) * tab
+                for (guide in firstGuide until minOf(indent, textRight - left) step tab) {
+                    val gx = left + guide
+                    extractor.fill(gx, top, gx + 1, top + lineHeight, ColorTokens.INDENT_GUIDE)
                 }
             }
-
+            val semantic = state.analysis.spans[row.line].orEmpty()
+            if (identity != null) semantic.forEach {
+                if (identity == it.identity) fill(it.range, ColorTokens.BRACKET_MATCH)
+            }
+            state.selections.selections.forEach { selection ->
+                if (!selection.isEmpty)
+                    fill(selection.normalizedRange(), ColorTokens.TEXT_SELECTION, true)
+            }
             decorationsByLine[row.line].orEmpty().forEach { decoration ->
-                val start = maxOf(decoration.range.start, lineStart)
-                val end = minOf(decoration.range.end, contentEnd)
-                if (start >= end) return@forEach
                 val color = when (decoration.kind) {
                     EditorDecorationKind.SEARCH_MATCH -> ColorTokens.SEARCH_MATCH
                     EditorDecorationKind.ACTIVE_SEARCH_MATCH -> ColorTokens.ACTIVE_SEARCH_MATCH
                     EditorDecorationKind.BRACKET_MATCH -> ColorTokens.BRACKET_MATCH
                 }
-                val startX = textLeft + layout.xOf(start - lineStart) - state.scrollX
-                val endX = textLeft + layout.xOf(end - lineStart) - state.scrollX
-                val clippedStart = startX.coerceIn(textLeft, textRight)
-                val clippedEnd = maxOf(endX, endX.coerceAtLeast(startX + 2))
-                        .coerceIn(textLeft, textRight)
-                if (clippedStart < clippedEnd) {
-                    extractor.fill(clippedStart, top, clippedEnd, top + lineHeight, color)
+                fill(decoration.range, color)
+            }
+            drawTokenText(extractor, viewModel, row, left, semantic, linkRange)
+            drawWhitespace(extractor, row, state, left, textLeft, textRight, top)
+            for (issue in state.analysis.diagnostics[row.line].orEmpty()) {
+                val range = issue.range ?: continue
+                if (range.start >= end && !(row.isLast && range.start == end) ||
+                    range.end <= start && !(range.isEmpty && range.start == start)
+                ) continue
+                val from = left + layout.xOf(maxOf(row.start, range.start - lineStart))
+                val to = left + layout.xOf(minOf(row.end, range.end - lineStart))
+                val color = EditorTokenPalette.color(issue.severity)
+                for (px in maxOf(from, textLeft) until minOf(
+                    textRight,
+                    maxOf(to, from + SpacingTokens.S)
+                ) step 2) {
+                    val py = top + lineHeight - 2 + (px / 2 % 2)
+                    extractor.fill(px, py, px + 2, py + 1, color)
                 }
             }
 
-            drawTokenText(
-                extractor,
-                viewModel,
-                row,
-                state.scrollX,
-                textLeft,
-                top,
-                tabWidth,
-            )
-            drawWhitespace(
-                extractor,
-                layout,
-                state,
-                textLeft,
-                textRight,
-                top,
-            )
-
             val region = regionsByLine[row.line]
-            if (region != null && region.id in state.folding.collapsed) {
-                val endX = textLeft + layout.width - state.scrollX + 6
+            if (row.isLast && region != null && region.id in state.folding.collapsed) {
+                val endX = left + layout.width + SpacingTokens.M
                 if (endX in textLeft until textRight) {
                     val placeholderWidth = metrics.width(region.placeholder) + 8
                     val right = minOf(textRight, endX + placeholderWidth)
-                    extractor.fill(endX, top + 1, right, top + lineHeight - 1, ColorTokens.HOVER)
+                    val marker =
+                        EditorFoldMarker(region.id, true, endX, top, right, top + lineHeight)
+                    markers += marker
+                    val color = if (marker.contains(mouseX, mouseY)) {
+                        ColorTokens.SELECTION
+                    } else {
+                        ColorTokens.PANEL
+                    }
+                    Surface.fill(extractor, endX, top, right - endX, lineHeight, color)
                     extractor.text(
                         font,
                         region.placeholder,
                         endX + 4,
-                        top + 1,
+                        top + baseline,
                         ColorTokens.TEXT_SECONDARY,
+                        false,
                     )
                 }
+            } else if (row.isLast) {
+                drawInlays(extractor, row, state, textLeft, textRight, navigation, mouseX, mouseY)
             }
         }
         extractor.disableScissor()
+    }
+
+    private fun drawInlays(
+        extractor: GuiGraphicsExtractor,
+        row: EditorRow,
+        state: EditorViewState,
+        textLeft: Int,
+        textRight: Int,
+        navigation: MutableList<EditorNavigationMarker>,
+        mouseX: Int,
+        mouseY: Int,
+    ) {
+        val hints = state.analysis.usages(row.line, state.settings)
+        val context = state.analysis.inlay(row.line, state.settings)
+        if (hints.isEmpty() && context == null) return
+        var left = row.inlayStart(textLeft, textRight, state.scrollX, 1) ?: return
+        val top = row.top
+        for (hint in hints) {
+            val key =
+                if (hint.count == 1) "editor.databench.usage" else "editor.databench.usage_count"
+            val count = Component.translatable(key, hint.count).string
+            val label = if (hints.size > 1) hint.link.label + "  " + count else count
+            val right = left + metrics.width(label)
+            if (right > textRight) break
+            val marker = EditorNavigationMarker(left, top, right, top + lineHeight, hint.link)
+            navigation += marker
+            val hovered = marker.contains(mouseX, mouseY)
+            extractor.text(
+                font,
+                label,
+                left,
+                top + baseline,
+                if (hovered) ColorTokens.LINK else ColorTokens.CODE_VISION,
+                false,
+            )
+            if (hovered) extractor.fill(
+                left,
+                top + baseline + font.lineHeight,
+                right,
+                top + baseline + font.lineHeight + 1,
+                ColorTokens.LINK,
+            )
+            left = right + SpacingTokens.XL
+        }
+        if (context == null) return
+        val available = textRight - left - SpacingTokens.L
+        if (available < metrics.width("…") + spaceWidth) return
+        val macro = if (state.settings.showMacroHints) state.analysis.macroHints[row.line] else null
+        val display = when {
+            metrics.width(context) <= available -> context
+            macro != null -> font.ellipsize(macro, available)
+            available < metrics.width("→ abc…") -> return
+            else -> font.ellipsize(context, available)
+        }
+        val width = metrics.width(display) + SpacingTokens.L
+        if (macro != null)
+            navigation += EditorNavigationMarker(
+                left,
+                top,
+                left + width,
+                top + lineHeight,
+                null,
+                macro,
+            )
+        Surface.fill(extractor, left, top, width, lineHeight, ColorTokens.PANEL)
+        extractor.text(
+            font,
+            display,
+            left + SpacingTokens.S,
+            top + baseline,
+            ColorTokens.TEXT_SECONDARY,
+            false,
+        )
     }
 
     private fun indexDecorations(
@@ -521,125 +767,115 @@ class EditorRenderer(
         extractor: GuiGraphicsExtractor,
         viewModel: EditorViewModel,
         row: EditorRow,
-        scrollX: Int,
-        textLeft: Int,
-        top: Int,
-        tabWidth: Int,
+        left: Int,
+        spans: List<SemanticSpan>,
+        linkRange: TextRange?,
     ) {
-        val lineText = row.layout.logical
-        val lineStart = viewModel.controller.lineIndex().lineStart(row.line)
-        val lineEnd = lineStart + lineText.length
+        val base = viewModel.controller.lineIndex().lineStart(row.line)
         val tokens = viewModel.tokensForLine(row.line)
-        if (tokens.isEmpty()) {
-            extractor.text(
-                font,
-                row.layout.display,
-                textLeft - scrollX,
-                top + 1,
-                ColorTokens.TEXT_PRIMARY,
-            )
-            return
-        }
-        var cursor = lineStart
-        tokens.forEach { token ->
-            val start = token.range.start.coerceIn(lineStart, lineEnd)
-            val end = token.range.end.coerceIn(start, lineEnd)
-            if (start > cursor) {
-                drawSegment(
-                    extractor,
-                    row.layout,
-                    cursor - lineStart,
-                    start - lineStart,
-                    textLeft,
-                    top,
-                    scrollX,
-                    ColorTokens.TEXT_PRIMARY,
-                )
-            }
-            if (end > start) {
-                drawSegment(
-                    extractor,
-                    row.layout,
-                    start - lineStart,
-                    end - lineStart,
-                    textLeft,
-                    top,
-                    scrollX,
-                    EditorTokenPalette.color(token.kind),
-                )
-            }
-            cursor = maxOf(cursor, end)
-        }
-        if (cursor < lineEnd) {
-            drawSegment(
-                extractor,
-                row.layout,
-                cursor - lineStart,
-                lineEnd - lineStart,
-                textLeft,
-                top,
-                scrollX,
-                ColorTokens.TEXT_PRIMARY,
-            )
-        }
-    }
+        var token = 0
+        var span = 0
+        var cursor = base + row.start
+        val limit = base + row.end
+        while (cursor < limit) {
+            while (token < tokens.size && tokens[token].range.end <= cursor) token++
+            while (span < spans.size && spans[span].range.end <= cursor) span++
+            val lexical = tokens.getOrNull(token)
+            val semantic = spans.getOrNull(span)
+            val color: Int
+            val stop: Int
+            when {
+                semantic != null && cursor in semantic.range -> {
+                    color = if (semantic.range == linkRange) {
+                        ColorTokens.LINK
+                    } else {
+                        EditorTokenPalette.color(semantic.kind)
+                    }
+                    stop = minOf(limit, semantic.range.end)
+                }
 
-    private fun drawSegment(
-        extractor: GuiGraphicsExtractor,
-        layout: EditorLineLayout,
-        start: Int,
-        end: Int,
-        textLeft: Int,
-        top: Int,
-        scrollX: Int,
-        color: Int,
-    ) {
-        val value = layout.displayOf(start, end)
-        if (value.isEmpty()) return
-        extractor.text(
-            font,
-            value,
-            textLeft + layout.xOf(start) - scrollX,
-            top + 1,
-            color,
-        )
+                lexical != null && cursor in lexical.range -> {
+                    color = if (lexical.range == linkRange) {
+                        ColorTokens.LINK
+                    } else {
+                        EditorTokenPalette.color(lexical.kind)
+                    }
+                    stop = minOf(limit, lexical.range.end, semantic?.range?.start ?: limit)
+                }
+
+                else -> {
+                    color = ColorTokens.CODE
+                    stop = minOf(
+                        limit,
+                        lexical?.range?.start ?: limit,
+                        semantic?.range?.start ?: limit,
+                    )
+                }
+            }
+            val value = row.layout.displayOf(cursor - base, stop - base)
+            if (value.isNotEmpty() && !value.isBlank()) {
+                extractor.text(
+                    font,
+                    value,
+                    left + row.layout.xOf(cursor - base),
+                    row.top + baseline,
+                    color,
+                    false,
+                )
+            }
+            cursor = stop
+        }
     }
 
     private fun drawWhitespace(
         extractor: GuiGraphicsExtractor,
-        layout: EditorLineLayout,
+        row: EditorRow,
         state: EditorViewState,
+        left: Int,
         textLeft: Int,
         textRight: Int,
         top: Int,
     ) {
         val mode = state.settings.whitespace
         if (mode == WhitespaceDisplay.NONE) return
+        val layout = row.layout
         val text = layout.logical
         var lastContent = text.length - 1
         while (lastContent >= 0 && text[lastContent].isWhitespace()) lastContent--
-        var index = 0
-        while (index < text.length) {
+        var index = row.start
+        while (index < row.end) {
             val character = text[index]
             if (character == ' ' || character == '\t') {
                 val trailing = index > lastContent
-                if (mode == WhitespaceDisplay.ALL || (mode == WhitespaceDisplay.TRAILING && trailing)) {
-                    val x = textLeft + layout.xOf(index) - state.scrollX
+                if (mode == WhitespaceDisplay.ALL ||
+                    (mode == WhitespaceDisplay.TRAILING && trailing)
+                ) {
+                    val x = left + layout.xOf(index)
                     if (x in textLeft until textRight) {
-                        if (character == '\t') {
+                        val right = minOf(textRight, left + layout.xOf(index + 1))
+                        val center = top + lineHeight / 2
+                        if (character == '\t' && right - x > 3) {
                             extractor.fill(
-                                x,
-                                top + lineHeight - 3,
-                                minOf(x + spaceWidth * state.settings.tabWidth, textRight),
-                                top + lineHeight - 2,
+                                x + 1,
+                                center,
+                                right - 1,
+                                center + 1,
+                                ColorTokens.TEXT_DISABLED,
+                            )
+                            extractor.fill(
+                                right - 3,
+                                center - 1,
+                                right - 2,
+                                center + 2,
                                 ColorTokens.TEXT_DISABLED,
                             )
                         } else {
+                            val dot = (x + right) / 2
                             extractor.fill(
-                                x,
-                                top + lineHeight - 3,
-                                x + 1,
-                                top + lineHeight - 2,
+                                dot,
+                                center,
+                                dot + 1,
+                                center + 1,
                                 ColorTokens.TEXT_DISABLED,
                             )
                         }
@@ -664,11 +900,10 @@ class EditorRenderer(
         val primaryId = state.selections.primaryCaretId
         state.selections.selections.forEach { selection ->
             val line = index.lineOf(selection.caret)
-            val row = rows.firstOrNull { it.line == line } ?: return@forEach
-            val column = (selection.caret - index.lineStart(line))
-                    .coerceIn(0, row.layout.logical.length)
-            val x = (textLeft + row.layout.xOf(column) - state.scrollX)
-                    .coerceIn(textLeft, textRight - 1)
+            val column = index.columnOf(selection.caret)
+            val row = rows.firstOrNull { it.line == line && it.contains(column) } ?: return@forEach
+            val x = textLeft + row.layout.xOf(column) - row.shift - state.scrollX
+            if (x !in textLeft until textRight) return@forEach
             val color = if (selection.id == primaryId) {
                 ColorTokens.CARET
             } else {
@@ -679,28 +914,10 @@ class EditorRenderer(
         extractor.disableScissor()
     }
 
-    private fun drawReadOnlyBadge(
-        extractor: GuiGraphicsExtractor,
-        x: Int,
-        y: Int,
-        width: Int,
-        height: Int,
-    ) {
-        val label = Component.translatable("screen.databench.editor.readonly").string
-        val labelWidth = metrics.width(label)
-        val left = x + width - labelWidth - 14
-        val top = y + height - 14
-        extractor.fill(
-            left - 4, top - 2,
-            x + width - 4, top + 11,
-            ColorTokens.PANEL
-        )
-        extractor.text(
-            font,
-            label,
-            left, top,
-            ColorTokens.TEXT_SECONDARY
-        )
+    private companion object {
+
+        const val RIGHT_MARGIN = SpacingTokens.XXL
+
     }
 
 }

@@ -5,18 +5,57 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.narration.NarratedElementType
 import net.minecraft.client.gui.narration.NarrationElementOutput
+import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
-import top.likoslupus.databench.client.theme.ColorTokens
-import top.likoslupus.databench.client.theme.IconRenderer
-import top.likoslupus.databench.client.theme.SizeTokens
-import top.likoslupus.databench.client.theme.SpacingTokens
+import top.likoslupus.databench.client.theme.*
 import top.likoslupus.databench.core.document.DocumentId
 import top.likoslupus.databench.presentation.action.ActionIcon
 import top.likoslupus.databench.presentation.editor.EditorGroupId
 import top.likoslupus.databench.presentation.state.EditorTabUiState
 import top.likoslupus.databench.presentation.state.WorkbenchUiState
+
+internal data class TabSpan(val index: Int, val left: Int, val right: Int) {
+
+    val hasClose get() = right - left >= 48
+
+    fun closeHit(x: Int, yFromCenter: Int): Boolean =
+        hasClose && x in right - 22..<right - 4 && yFromCenter in -9..<9
+
+}
+
+internal data class TabLayout(val spans: List<TabSpan>, val overflow: Int?) {
+
+    companion object {
+
+        fun fit(widths: List<Int>, activeIndex: Int, width: Int): TabLayout {
+            if (widths.isEmpty() || width <= 0) return TabLayout(emptyList(), null)
+            val minimum = 72
+            val overflow = if (widths.size * minimum > width && widths.size > 1)
+                (width - 24).coerceAtLeast(0)
+            else null
+            val budget = overflow ?: width
+            val active = activeIndex.coerceIn(widths.indices)
+            val count = (budget / minimum).coerceIn(1, widths.size)
+            val start = (active - count / 2).coerceIn(0, widths.size - count)
+            val sizes = widths.subList(start, start + count).toIntArray()
+            var remaining = budget
+            for ((rank, index) in sizes.indices.sortedBy { sizes[it] }.withIndex()) {
+                val allowed = remaining / (count - rank)
+                sizes[index] = minOf(sizes[index], allowed)
+                remaining -= sizes[index]
+            }
+            var left = 0
+            val tabs = sizes.asList().mapIndexedNotNull { i, size ->
+                if (size <= 0) null else TabSpan(start + i, left, left + size).also { left += size }
+            }
+            return TabLayout(tabs, overflow)
+        }
+
+    }
+
+}
 
 class TabStrip(
     x: Int,
@@ -29,14 +68,33 @@ class TabStrip(
     private val onSelect: (DocumentId) -> Unit,
     private val onClose: (DocumentId) -> Unit,
     private val onContextMenu: (DocumentId, Int, Int) -> Unit = { _, _, _ -> },
+    private val uiScale: () -> Float = { state().uiScale },
     private val onOverflow: (Int, Int) -> Unit = { _, _ -> },
-) : AbstractWidget(
-    x,
-    y,
-    width,
-    height,
-    Component.translatable("screen.databench.tabs"),
-) {
+) : AbstractWidget(x, y, width, height, Component.translatable("screen.databench.tabs")) {
+
+    private val hint = HoverHint()
+    private val wheel = WheelSteps()
+
+    private data class Tabs(
+        val items: List<EditorTabUiState>,
+        val active: Int,
+        val layout: TabLayout,
+    )
+
+    private fun tabs(state: WorkbenchUiState): Tabs {
+        val pane = state.editorGroups.firstOrNull { it.id == group }
+        val byId = state.tabs.associateBy { it.documentId }
+        val items = pane?.tabs.orEmpty().mapNotNull { byId[it] }
+        val active = items.indexOfFirst { it.documentId == pane?.activeDocumentId }
+        val widths = items.map { tab ->
+            val marker = if (tab.pinned || tab.readOnly) SizeTokens.ICON_NORMAL else 0
+            (font.width(tab.name) + TAB_PADDING + ICON_SPACE + CLOSE_SPACE + marker).coerceIn(
+                72,
+                200
+            )
+        }
+        return Tabs(items, active, TabLayout.fit(widths, active, width))
+    }
 
     override fun extractWidgetRenderState(
         extractor: GuiGraphicsExtractor,
@@ -44,184 +102,197 @@ class TabStrip(
         mouseY: Int,
         partialTick: Float,
     ) {
-        extractor.fill(x, y, x + width, y + height, ColorTokens.PANEL_SECONDARY)
-        extractor.fill(x, y + height - 1, x + width, y + height, ColorTokens.BORDER)
-
         val current = state()
         val tabs = tabs(current)
-        val active = activeId(current)
-        if (tabs.isEmpty()) {
-            extractor.text(
-                font,
-                Component.translatable("screen.databench.tabs.empty"),
-                x + SpacingTokens.L,
-                y + (height - font.lineHeight) / 2,
-                ColorTokens.TEXT_DISABLED,
-            )
-            return
-        }
-
-        val activeIndex = tabs.indexOfFirst { it.documentId == active }.coerceAtLeast(0)
-        val layout = layoutTabs(tabs, activeIndex)
-        tabs.drop(layout.startIndex).take(layout.visibleCount).forEachIndexed { offset, tab ->
-            val index = layout.startIndex + offset
-            val left = x + offset * TAB_WIDTH
-            val right = minOf(x + width, left + TAB_WIDTH)
-            val isActive = tab.documentId == active
+        if (tabs.items.isEmpty()) return
+        extractor.enableScissor(x, y, x + width, y + height)
+        extractor.fill(x, y, x + width, y + height, ColorTokens.EDITOR)
+        extractor.fill(x, y + height - 1, x + width, y + height, ColorTokens.BORDER)
+        val centerY = y + height / 2
+        var tooltip: String? = null
+        for (span in tabs.layout.spans) {
+            val tab = tabs.items[span.index]
+            val left = x + span.left
+            val right = x + span.right
+            val active = span.index == tabs.active
             val hovered = mouseX in left..<right && mouseY in y..<y + height
-            when {
-                isActive -> {
-                    extractor.fill(left, y, right, y + height, ColorTokens.BACKGROUND)
-                    extractor.fill(left, y + height - 2, right, y + height, ColorTokens.ACCENT)
-                }
-
-                hovered -> extractor.fill(left, y, right, y + height, ColorTokens.HOVER)
+            val overClose = hovered && span.closeHit(mouseX - x, mouseY - centerY)
+            extractor.enableScissor(left, y, right, y + height)
+            if (active) {
+                extractor.fill(left, y, right, y + height - 1, ColorTokens.TAB_SELECTED)
+                val accent =
+                    if (group == current.activeGroup) ColorTokens.ACCENT else ColorTokens.SCROLLBAR
+                Surface.fill(
+                    extractor,
+                    left,
+                    y + height - SpacingTokens.S,
+                    right - left,
+                    SpacingTokens.S,
+                    accent,
+                )
+            } else if (hovered) {
+                Surface.fill(
+                    extractor,
+                    left,
+                    y + SpacingTokens.XS,
+                    right - left,
+                    height - SpacingTokens.S,
+                    ColorTokens.PANEL,
+                )
             }
-
-            var textLeft = left + SpacingTokens.M
-            if (tab.pinned) {
+            var textX = left + TAB_PADDING
+            if (right - left >= 80) {
+                val icon = IconRenderer.fileIcon(tab.path.fileName ?: tab.name)
+                IconRenderer.draw(extractor, icon, textX, centerY - SizeTokens.ICON_NORMAL / 2)
+                textX += ICON_SPACE
+            }
+            var textRight = right - if (span.hasClose) CLOSE_SPACE else TAB_PADDING
+            if ((tab.pinned || tab.readOnly) && textRight - textX > SizeTokens.ICON_NORMAL) {
+                textRight -= SizeTokens.ICON_NORMAL
+                val marker = if (tab.pinned) ActionIcon.PIN else ActionIcon.LOCK
                 IconRenderer.draw(
                     extractor,
-                    ActionIcon.PIN,
-                    textLeft,
-                    y + (height - SizeTokens.ICON_SMALL) / 2,
+                    marker,
+                    textRight + 2,
+                    centerY - SizeTokens.ICON_SMALL / 2,
                     SizeTokens.ICON_SMALL,
                 )
-                textLeft += SizeTokens.ICON_SMALL + 2
             }
-            val closeWidth = 14
-            val textRight = right - closeWidth - 2
-            val label = font.plainSubstrByWidth(
-                tab.name,
-                (textRight - textLeft).coerceAtLeast(1),
-            )
-            extractor.text(
-                font,
-                label,
-                textLeft,
-                y + (height - font.lineHeight) / 2,
-                if (isActive) ColorTokens.TEXT_PRIMARY else ColorTokens.TEXT_SECONDARY,
-            )
-            var markerX = textLeft + font.width(label) + 3
-            if (tab.dirty) {
-                extractor.fill(
-                    markerX,
-                    y + height / 2 - 2,
-                    markerX + 4,
-                    y + height / 2 + 2,
-                    ColorTokens.TEXT_PRIMARY
-                )
-                markerX += 6
+            val label = font.ellipsize(tab.name, textRight - textX)
+            val textColor = when {
+                tab.dirty -> ColorTokens.LINK
+                active || hovered -> ColorTokens.TEXT_PRIMARY
+                else -> ColorTokens.TEXT_SECONDARY
             }
-            if (tab.readOnly) {
-                extractor.text(
-                    font,
-                    "RO",
-                    markerX.coerceAtMost(textRight - font.width("RO")),
-                    y + (height - font.lineHeight) / 2,
-                    ColorTokens.TEXT_DISABLED,
-                )
-            }
-            if (isActive || hovered) {
+            extractor.text(font, label, textX, centerY - font.lineHeight / 2, textColor, false)
+            val closeX = right - CLOSE_SPACE / 2 - SpacingTokens.XS
+            if (overClose)
+                Surface.fill(extractor, closeX - 8, centerY - 8, 16, 16, ColorTokens.HOVER_STRONG)
+            if (span.hasClose && tab.dirty && !hovered) {
+                Surface.fill(extractor, closeX - 3, centerY - 3, 6, 6, ColorTokens.LINK)
+            } else if (span.hasClose && (active || hovered)) {
                 IconRenderer.draw(
                     extractor,
                     ActionIcon.CLOSE,
-                    right - 14,
-                    y + (height - SizeTokens.ICON_SMALL) / 2,
+                    closeX - 6,
+                    centerY - 6,
                     SizeTokens.ICON_SMALL,
                 )
             }
-        }
-
-        if (layout.overflow) {
-            val buttonLeft = x + width - 24
-            val hovered = mouseX in buttonLeft..<x + width && mouseY in y..<y + height
             if (hovered) {
-                extractor.fill(buttonLeft, y, x + width, y + height, ColorTokens.HOVER)
+                tooltip = if (overClose) Component.translatable("action.databench.tab.close").string
+                else buildString {
+                    append(tab.path)
+                    if (tab.readOnly)
+                        append("  ")
+                                .append(Component.translatable("screen.databench.readonly").string)
+                    if (tab.dirty)
+                        append("  ")
+                                .append(Component.translatable("status.databench.modified").string)
+                }
             }
-            IconRenderer.draw(
-                extractor,
-                ActionIcon.MORE,
-                buttonLeft + 4,
-                y + (height - SizeTokens.ICON_SMALL) / 2,
-                SizeTokens.ICON_SMALL,
-            )
+            extractor.disableScissor()
         }
+        tabs.layout.overflow?.let { offset ->
+            val left = x + offset
+            if (mouseX in left..<x + width && mouseY in y..<y + height) {
+                Surface.fill(extractor, left, centerY - 10, 20, 20, ColorTokens.HOVER)
+                tooltip = message.string
+            }
+            IconRenderer.draw(extractor, ActionIcon.CHEVRON_DOWN, left + 2, centerY - 8)
+        }
+        extractor.disableScissor()
+        hint.show(extractor, font, tooltip, mouseX, mouseY, uiScale())
     }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT &&
-            event.button() != GLFW.GLFW_MOUSE_BUTTON_RIGHT
-        ) {
-            return false
+        if (!isMouseOver(event.x(), event.y())) return false
+        val tabs = tabs(state())
+        val localX = (event.x() - x).toInt()
+        tabs.layout.overflow?.let { offset ->
+            if (localX >= offset && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                onOverflow(x + offset, y + height)
+                return true
+            }
         }
-        val current = state()
-        val tabs = tabs(current)
-        if (tabs.isEmpty()) return false
-        if (event.x() < x || event.x() >= x + width) return false
+        val span = tabs.layout.spans.firstOrNull { localX in it.left..<it.right } ?: return false
+        val id = tabs.items[span.index].documentId
+        when (event.button()) {
+            GLFW.GLFW_MOUSE_BUTTON_LEFT ->
+                if (span.closeHit(localX, event.y().toInt() - y - height / 2)) {
+                    onClose(id)
+                } else onSelect(id)
 
-        val active = activeId(current)
-        val activeIndex = tabs.indexOfFirst { it.documentId == active }.coerceAtLeast(0)
-        val layout = layoutTabs(tabs, activeIndex)
-        if (layout.overflow && event.x() >= x + width - 24) {
-            onOverflow(x + width - 24, y + height)
-            return true
+            GLFW.GLFW_MOUSE_BUTTON_RIGHT -> onContextMenu(id, event.x().toInt(), event.y().toInt())
+            GLFW.GLFW_MOUSE_BUTTON_MIDDLE -> onClose(id)
+            else -> return false
+        }
+        return true
+    }
+
+    override fun mouseScrolled(
+        mouseX: Double,
+        mouseY: Double,
+        scrollX: Double,
+        scrollY: Double,
+    ): Boolean {
+        val direction = scrollY.takeUnless { it == 0.0 } ?: -scrollX
+        if (direction == 0.0) return false
+        val delta = wheel.take(-direction)
+        return delta == 0 || step(delta, wrap = false)
+    }
+
+    override fun keyPressed(event: KeyEvent): Boolean =
+        when (event.key()) {
+            GLFW.GLFW_KEY_LEFT -> step(-1)
+            GLFW.GLFW_KEY_RIGHT -> step(1)
+            GLFW.GLFW_KEY_HOME -> select { it.items.firstOrNull() }
+            GLFW.GLFW_KEY_END -> select { it.items.lastOrNull() }
+            GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER, GLFW.GLFW_KEY_SPACE ->
+                select { it.items.getOrNull(it.active) }
+
+            GLFW.GLFW_KEY_DELETE -> {
+                val current = tabs(state())
+                current.items.getOrNull(current.active)?.let { onClose(it.documentId) }
+                true
+            }
+
+            GLFW.GLFW_KEY_DOWN -> {
+                onOverflow(x + width, y + height)
+                true
+            }
+
+            else -> false
         }
 
-        val offset = ((event.x() - x) / TAB_WIDTH).toInt()
-                .coerceIn(0, layout.visibleCount - 1)
-        val index = layout.startIndex + offset
-        val tab = tabs.getOrNull(index) ?: return true
-        val right = x + (offset + 1) * TAB_WIDTH
-        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT &&
-            event.y() >= y && event.y() < y + height && event.x() >= right - 14
-        ) {
-            onClose(tab.documentId)
-        } else if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
-            onContextMenu(tab.documentId, event.x().toInt(), event.y().toInt())
-        } else {
-            onSelect(tab.documentId)
-        }
+    private fun select(tab: (Tabs) -> EditorTabUiState?): Boolean {
+        val next = tab(tabs(state())) ?: return false
+        onSelect(next.documentId)
+        return true
+    }
+
+    private fun step(delta: Int, wrap: Boolean = true): Boolean {
+        val tabs = tabs(state())
+        if (tabs.items.isEmpty()) return false
+        val target = if (wrap) Math.floorMod(tabs.active + delta, tabs.items.size)
+        else (tabs.active + delta).coerceIn(tabs.items.indices)
+        if (target != tabs.active) onSelect(tabs.items[target].documentId)
         return true
     }
 
     override fun updateWidgetNarration(output: NarrationElementOutput) {
         output.add(NarratedElementType.TITLE, message)
-    }
-
-    private fun tabs(current: WorkbenchUiState): List<EditorTabUiState> {
-        val ids = current.editorGroups.firstOrNull { it.id == group }?.tabs ?: emptyList()
-        return ids.mapNotNull { id -> current.tabs.firstOrNull { it.documentId == id } }
-    }
-
-    private fun activeId(current: WorkbenchUiState): DocumentId? =
-        current.editorGroups.firstOrNull { it.id == group }?.activeDocumentId
-
-    private fun layoutTabs(tabs: List<EditorTabUiState>, activeIndex: Int): TabLayout {
-        val overflowSpace = if (tabs.size * TAB_WIDTH > width) 24 else 0
-        val count = ((width - overflowSpace) / TAB_WIDTH).coerceAtLeast(1)
-        val visibleCount = minOf(tabs.size, count)
-        val start = if (activeIndex >= visibleCount) {
-            (activeIndex - visibleCount + 1).coerceAtMost((tabs.size - visibleCount).coerceAtLeast(0))
-        } else {
-            0
+        val tabs = tabs(state())
+        tabs.items.getOrNull(tabs.active)?.let {
+            output.add(NarratedElementType.HINT, Component.literal(it.path.toString()))
         }
-        return TabLayout(
-            startIndex = start,
-            visibleCount = visibleCount,
-            overflow = tabs.size > visibleCount || start > 0,
-        )
     }
-
-    private data class TabLayout(
-        val startIndex: Int,
-        val visibleCount: Int,
-        val overflow: Boolean,
-    )
 
     private companion object {
 
-        const val TAB_WIDTH = 140
+        const val TAB_PADDING = SpacingTokens.L
+        const val ICON_SPACE = SizeTokens.ICON_NORMAL + SpacingTokens.S
+        const val CLOSE_SPACE = 24
 
     }
 
