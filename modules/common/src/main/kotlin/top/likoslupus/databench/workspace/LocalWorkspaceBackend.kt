@@ -11,6 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.*
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.*
 
 internal class LocalWorkspaceBackend(
@@ -21,6 +22,46 @@ internal class LocalWorkspaceBackend(
     private val executor: Executor,
     private val operations: FileOperations = NioFileOperations(),
 ) : WorkspacePort, NamespacePort {
+
+    private class OpenArchive(
+        val path: Path,
+        val attributes: BasicFileAttributes,
+        val reader: ZipPackReader,
+    ) {
+
+        fun matches(target: Path, current: BasicFileAttributes): Boolean =
+            path == target && attributes.size() == current.size() &&
+                    attributes.lastModifiedTime() == current.lastModifiedTime() &&
+                    attributes.fileKey() == current.fileKey()
+
+    }
+
+    private var archive: OpenArchive? = null
+
+    @Synchronized
+    private fun <T> withArchive(pack: FileEntry, action: (ZipPackReader) -> T): T {
+        if (closed) throw WorkspaceException(WorkspaceError.WorkspaceClosed())
+        try {
+            val path = policy.resolve(pack.path)
+            val attributes = operations.attributes(path)
+            val current = archive
+            if (current != null && current.matches(path, attributes)) return action(current.reader)
+            closeArchive()
+            val reader = ZipPackReader(path, pack.path.packId)
+            archive = OpenArchive(path, attributes, reader)
+            return action(reader)
+        } catch (error: IOException) {
+            closeArchive()
+            throw WorkspaceException(WorkspaceError.Io(error.message))
+        }
+    }
+
+    @Synchronized
+    private fun closeArchive() {
+        val current = archive
+        archive = null
+        current?.reader?.close()
+    }
 
     private val atomicWriter = AtomicFileWriter(operations)
     private val backups = BackupManager(backupRoot, operations = operations)
@@ -33,6 +74,7 @@ internal class LocalWorkspaceBackend(
 
     override fun listRoot(): CompletionStage<List<FileEntry>> =
         submit {
+            closeArchive()
             val packs = catalog.listPacks()
             cachedPacks = packs
             packs
@@ -41,11 +83,8 @@ internal class LocalWorkspaceBackend(
     override fun list(path: WorkspacePath): CompletionStage<List<FileEntry>> =
         submit {
             val pack = pack(path)
-            if (path.isPackRoot && pack.isDirectory) {
-                return@submit listPackRoot(pack)
-            }
             if (pack.isZip) {
-                return@submit ZipPackReader(policy.resolve(pack.path), path.packId).list(path)
+                return@submit withArchive(pack) { it.list(path) }
             }
             listDirectory(path)
         }
@@ -57,7 +96,7 @@ internal class LocalWorkspaceBackend(
                 throw WorkspaceException(WorkspaceError.NotAFile("unsupported text file: $path"))
             }
             if (pack.isZip) {
-                return@submit ZipPackReader(policy.resolve(pack.path), path.packId).read(path)
+                return@submit withArchive(pack) { it.read(path) }
             }
             readLocal(path)
         }
@@ -364,14 +403,7 @@ internal class LocalWorkspaceBackend(
 
     override fun close() {
         closed = true
-    }
-
-    private fun listPackRoot(pack: FileEntry): List<FileEntry> {
-        if (pack.isZip) {
-            return ZipPackReader(policy.resolve(pack.path), pack.path.packId)
-                    .list(WorkspacePath.packRoot(pack.path.packId))
-        }
-        return listDirectory(pack.path)
+        closeArchive()
     }
 
     private fun listDirectory(path: WorkspacePath): List<FileEntry> {
@@ -503,10 +535,7 @@ internal class LocalWorkspaceBackend(
         }
     }
 
-    private fun sha256(bytes: ByteArray): String =
-        java.security.MessageDigest.getInstance("SHA-256")
-                .digest(bytes)
-                .joinToString("") { "%02x".format(it) }
+    private fun sha256(bytes: ByteArray): String = ZipPackReader.sha256(bytes)
 
     private fun failure(error: WorkspaceError): WriteResult =
         WriteResult.Failure(error)

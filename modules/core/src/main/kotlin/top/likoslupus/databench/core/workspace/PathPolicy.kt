@@ -106,14 +106,9 @@ class PathPolicy(
     private fun requireExactCase(parent: Path, segment: String, resolved: Path) {
         val actualName = resolved.fileName?.toString() ?: return
 
-        var found = false
-        try {
+        val found = try {
             Files.newDirectoryStream(parent).use { stream ->
-                stream.forEach { child ->
-                    if (!found && child.fileName.toString() == segment) {
-                        found = true
-                    }
-                }
+                stream.any { child -> child.fileName.toString() == segment }
             }
         } catch (_: IOException) {
             throw rejected("cannot inspect parent directory: $parent")

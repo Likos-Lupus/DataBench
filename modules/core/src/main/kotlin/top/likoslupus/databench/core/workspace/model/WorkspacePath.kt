@@ -51,8 +51,14 @@ data class WorkspacePath(
     fun relativeString(): String =
         relative.joinToString("/")
 
+    @Volatile
+    private var displayPath: String? = null
+
     override fun toString(): String =
-        segments.joinToString("/")
+        displayPath ?: (if (isPackRoot) packId.value else relative.joinToString(
+            "/",
+            "${packId.value}/"
+        )).also { displayPath = it }
 
     companion object {
 

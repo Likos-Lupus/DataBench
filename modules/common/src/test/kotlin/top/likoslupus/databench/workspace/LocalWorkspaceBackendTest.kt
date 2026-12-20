@@ -230,6 +230,31 @@ class LocalWorkspaceBackendTest {
 
         val result = backend.write(file, "nope".toByteArray(), FileStamp.Absent).value()
         assertInstanceOf(WriteResult.Failure::class.java, result)
+        backend.close()
+    }
+
+    @Test
+    fun replacingArchiveInvalidatesItsDirectoryAndFileContents() {
+        val archive = root.resolve("test.zip")
+        val pack = WorkspacePath.packRoot(PackId.parse("test.zip")!!)
+        val files = backend(listOf(FileEntry(pack, "test.zip", EntryKind.DIRECTORY, PackKind.ZIP)))
+        fun replace(name: String) {
+            val next = root.resolve("next.zip")
+            ZipOutputStream(Files.newOutputStream(next)).use { zip ->
+                zip.putNextEntry(ZipEntry("data/demo/function/$name.mcfunction"))
+                zip.write("say $name".toByteArray())
+                zip.closeEntry()
+            }
+            Files.move(next, archive, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        files.use {
+            val path = WorkspacePath.parse(pack.packId, "data/demo/function")!!
+            replace("a")
+            assertEquals("a.mcfunction", files.list(path).value().single().name)
+            replace("new")
+            assertEquals("new.mcfunction", files.list(path).value().single().name)
+            assertEquals("say new", files.read(path.child("new.mcfunction")).value().text)
+        }
     }
 
     @Test
