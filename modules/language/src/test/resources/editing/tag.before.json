@@ -1,12 +1,1 @@
-{
-  "values": [
-    "demo:tick",
-    {
-      "id": "#demo:late",
-      "required": false
-    }
-  ],
-  "replace": true,
-  "raw": "literal \u4e2d \"[]\" 🍣",
-  "number": -3.10e+4
-}
+{"values":["demo:tick",{"id":"#demo:late", "required":false}],"replace":true,"raw":"literal \u4e2d \"[]\" 🍣","number":-3.10e+4}
