@@ -39,7 +39,7 @@ class NewDataPackScreen(
     override fun layoutPage() {
         super.layoutPage()
         nameBox = inputField(contentX, contentY + labelHeight, contentWidth, nameLabel) {
-            maxLength = 120
+            setMaxLength(120)
             value = name
             setHighlightPos(0)
             setResponder {
@@ -48,7 +48,7 @@ class NewDataPackScreen(
             }
         }
         inputField(contentX, contentY + row + labelHeight, contentWidth, descriptionLabel) {
-            maxLength = 256
+            setMaxLength(256)
             value = description
             setResponder { description = it }
         }

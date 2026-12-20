@@ -91,7 +91,7 @@ class SearchEverywhereScreen(
         }
         val fieldTop = contentY + BUTTON + SpacingTokens.M
         editBox = inputField(contentX, fieldTop, contentWidth, title, ActionIcon.SEARCH) {
-            maxLength = 256
+            setMaxLength(256)
             setResponder {
                 query = it
                 this@SearchEverywhereScreen.message = null

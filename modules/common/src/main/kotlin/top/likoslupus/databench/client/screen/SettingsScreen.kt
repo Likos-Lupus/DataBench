@@ -106,7 +106,7 @@ class SettingsScreen(
         val searchLabel = Component.translatable("screen.databench.settings.search")
         search = inputField(sideX, contentY, sideWidth, searchLabel, ActionIcon.SEARCH) {
             placeholder = searchLabel
-            maxLength = 128
+            setMaxLength(128)
             setResponder {
                 query = it
                 notice = null

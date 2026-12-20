@@ -18,7 +18,7 @@ internal class RefactoringInputScreen(
     override fun layoutPage() {
         super.layoutPage()
         val field = inputField(contentX, contentY + 4, contentWidth, title) {
-            maxLength = 1024
+            setMaxLength(1024)
             value = current
             setHighlightPos(0)
         }

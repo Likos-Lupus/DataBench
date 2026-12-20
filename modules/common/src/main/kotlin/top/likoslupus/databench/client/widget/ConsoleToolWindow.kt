@@ -103,9 +103,9 @@ internal class ConsoleToolWindow(
     private fun field(key: String) =
         EditBox(font, 0, 0, 1, font.lineHeight, Component.translatable(key)).apply {
             isBordered = false
-            textShadow = false
+            setTextShadow(false)
             setTextColor(ColorTokens.CODE)
-            maxLength = 1024
+            setMaxLength(1024)
         }
 
     fun place(rect: WorkbenchRect) {

@@ -32,7 +32,7 @@ class IdeField(
 
     init {
         isBordered = false
-        textShadow = false
+        setTextShadow(false)
         setTextColor(ColorTokens.TEXT_PRIMARY)
         setTextColorUneditable(ColorTokens.TEXT_DISABLED)
         place(left, top, fieldWidth)

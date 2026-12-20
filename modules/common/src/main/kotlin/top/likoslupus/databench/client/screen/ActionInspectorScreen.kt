@@ -30,7 +30,7 @@ class ActionInspectorScreen(
     override fun layoutPage() {
         super.layoutPage()
         val field = inputField(contentX, contentY, contentWidth, title, ActionIcon.SEARCH) {
-            maxLength = 128
+            setMaxLength(128)
         }
         field.placeholder = Component.translatable("screen.databench.search.actions")
         val offset = IdeField.HEIGHT + SpacingTokens.M

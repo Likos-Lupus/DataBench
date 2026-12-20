@@ -84,7 +84,7 @@ class EditorFindBar(
         val label = Component.translatable(key)
         return IdeField(font, x, y, width, label, fieldHeight = FIELD).apply {
             placeholder = label
-            maxLength = 65536
+            setMaxLength(65536)
             value = initial
             setResponder(changed)
         }

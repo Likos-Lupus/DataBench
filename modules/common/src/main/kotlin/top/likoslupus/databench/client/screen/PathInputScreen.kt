@@ -44,7 +44,7 @@ class PathInputScreen(
     override fun layoutPage() {
         super.layoutPage()
         editBox = inputField(contentX, fieldY, contentWidth, title) {
-            maxLength = 512
+            setMaxLength(512)
             value = this@PathInputScreen.value
             if (mode == Mode.RENAME) {
                 val fileStart = value.lastIndexOf('/') + 1
