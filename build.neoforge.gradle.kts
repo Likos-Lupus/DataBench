@@ -11,6 +11,7 @@ val minecraftVersion = libs.versions.minecraft.get()
 val javaVersion = libs.versions.java.get().toInt()
 val bundledModules = listOf(
     ":modules:core",
+    ":modules:protocol",
     ":modules:language",
     ":modules:application",
     ":modules:presentation",

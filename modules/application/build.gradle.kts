@@ -11,6 +11,7 @@ version = providers.gradleProperty("mod_version").get()
 
 dependencies {
     api(project(":modules:core"))
+    api(project(":modules:protocol"))
     api(project(":modules:language"))
 
     testImplementation(platform(libs.junit.bom))

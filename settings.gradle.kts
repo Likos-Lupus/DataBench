@@ -72,6 +72,7 @@ dependencyResolutionManagement {
 
 include(
     ":modules:core",
+    ":modules:protocol",
     ":modules:language",
     ":modules:application",
     ":modules:presentation",
