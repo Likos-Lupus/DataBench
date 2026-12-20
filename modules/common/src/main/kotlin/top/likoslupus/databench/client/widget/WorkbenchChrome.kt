@@ -11,8 +11,10 @@ import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
 import top.likoslupus.databench.client.theme.ColorTokens
 import top.likoslupus.databench.client.theme.SizeTokens
+import top.likoslupus.databench.client.theme.Surface
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
 import top.likoslupus.databench.presentation.action.ActionId
+import top.likoslupus.databench.presentation.state.ProblemsCommand
 import top.likoslupus.databench.presentation.state.WorkbenchUiState
 import top.likoslupus.databench.presentation.workbench.*
 
@@ -20,6 +22,7 @@ data class BreadcrumbSegment(
     val label: String,
     val path: WorkspacePath? = null,
     val isFile: Boolean = false,
+    val target: EditorBreadcrumb? = null,
 )
 
 class WorkbenchChrome(
@@ -42,6 +45,9 @@ class WorkbenchChrome(
     private val onStripeMenu: (ToolWindowId, Int, Int) -> Unit,
     private val onBreadcrumb: (BreadcrumbSegment) -> Unit,
     private val onMainMenu: (Int, Int) -> Unit,
+    private val onConsole: (ConsoleControl) -> Unit = {},
+    internal val consoleActive: (ConsoleControl) -> Boolean = { false },
+    private val onProblems: (ProblemsCommand) -> Unit = {},
 ) : AbstractWidget(
     x,
     y,
@@ -50,15 +56,14 @@ class WorkbenchChrome(
     Component.translatable("screen.databench.workbench"),
 ) {
 
+    internal var emptyHits = emptyList<Hit>()
+    internal var statusStart = 0
     internal var toolbarHits = emptyList<Hit>()
     internal var breadcrumbHits = emptyList<Hit>()
     internal var stripeHits = emptyList<Hit>()
     internal var headerHits = emptyList<Hit>()
     internal var statusHits = emptyList<Hit>()
-    private var dragging: ToolWindowZone? = null
-    private var draggingWidth = false
-    private var draggingSideSplit = false
-    private var dragAxisX = true
+    private var dragging: Divider? = null
     private var drag: ResizeDrag? = null
 
     fun rects(): WorkbenchRects =
@@ -78,16 +83,21 @@ class WorkbenchChrome(
         val current = state()
         val rects = rects()
         toolbarHits = emptyList()
+        emptyHits = emptyList()
         breadcrumbHits = emptyList()
         stripeHits = emptyList()
         headerHits = emptyList()
         statusHits = emptyList()
 
         extractor.fill(
-            x, y,
-            x + width, y + height,
-            ColorTokens.BACKGROUND
+            x,
+            y,
+            x + width,
+            y + height,
+            ColorTokens.BACKGROUND,
         )
+        if (current.tabs.isEmpty())
+            drawEmptyEditor(extractor, current, rects.editor, mouseX, mouseY)
         drawToolbar(extractor, current, rects, mouseX, mouseY)
         drawStripes(extractor, current, rects, mouseX, mouseY)
         drawZones(extractor, current, rects, mouseX, mouseY)
@@ -102,12 +112,16 @@ class WorkbenchChrome(
         mouseX: Int,
         mouseY: Int,
     ) {
-        zoneSplitters(rects).forEach { (zone, splitter) ->
-            val hovered = splitter.inflated(3).contains(mouseX, mouseY) || dragging == zone
+        val dividers = zoneSplitters(rects)
+        val active = dragging ?: dividers.firstOrNull { it.hit(mouseX, mouseY) }
+        for (divider in dividers) {
+            val splitter = divider.bounds
+            val hovered = active != null &&
+                    divider.kind == active.kind &&
+                    divider.zone.anchor == active.zone.anchor
             if (hovered) {
                 extractor.requestCursor(
-                    if (splitter.width <= splitter.height) CursorTypes.RESIZE_EW
-                    else CursorTypes.RESIZE_NS,
+                    if (divider.kind.xAxis) CursorTypes.RESIZE_EW else CursorTypes.RESIZE_NS
                 )
             }
             extractor.fill(
@@ -115,109 +129,113 @@ class WorkbenchChrome(
                 splitter.y,
                 splitter.right,
                 splitter.bottom,
-                if (hovered) ColorTokens.ACCENT else ColorTokens.BORDER,
+                if (hovered) ColorTokens.ACCENT else ColorTokens.PANEL,
             )
         }
     }
 
-    private fun zoneSplitters(rects: WorkbenchRects): List<Pair<ToolWindowZone, WorkbenchRect>> =
+    private enum class Kind(val xAxis: Boolean) {
+
+        COLUMN(true),
+        BOTTOM_HEIGHT(false),
+        SIDE_STACK(false),
+        BOTTOM_COLUMNS(true),
+
+    }
+
+    private data class Divider(
+        val zone: ToolWindowZone,
+        val kind: Kind,
+        val bounds: WorkbenchRect,
+        val size: Int,
+        val span: Int,
+        val direction: Double = 1.0,
+    ) {
+
+        fun hit(x: Int, y: Int): Boolean =
+            if (kind.xAxis) x in bounds.x - 2..<bounds.right + 2 && y in bounds.y..<bounds.bottom
+            else y in bounds.y - 2..<bounds.bottom + 2 && x in bounds.x..<bounds.right
+
+        fun start(x: Int, y: Int) =
+            ResizeDrag(
+                size.toDouble() / span.coerceAtLeast(1),
+                if (kind.xAxis) x else y,
+                span,
+                direction,
+            )
+
+    }
+
+    private fun zoneSplitters(rects: WorkbenchRects): List<Divider> =
         buildList {
-            val leftTop = rects.zone(ToolWindowZone.LEFT_TOP)
-            val leftBottom = rects.zone(ToolWindowZone.LEFT_BOTTOM)
-            if (leftTop != null && leftBottom != null) {
-                val y = (leftBottom.rect.y - metrics().splitterSize)
-                if (y > leftTop.rect.y) {
+            val gap = metrics().splitterSize
+            val dockWidth = rects.rightStripe.x - rects.leftStripe.right
+            val left = rects.zone(ToolWindowZone.BOTTOM_LEFT)?.rect
+            val right = rects.zone(ToolWindowZone.BOTTOM_RIGHT)?.rect
+            val bottom = left ?: right
+            if (bottom != null) {
+                val zone =
+                    if (left == null) ToolWindowZone.BOTTOM_RIGHT else ToolWindowZone.BOTTOM_LEFT
+                val bounds = WorkbenchRect(rects.leftStripe.right, bottom.y - gap, dockWidth, gap)
+                add(
+                    Divider(
+                        zone,
+                        Kind.BOTTOM_HEIGHT,
+                        bounds,
+                        bottom.height,
+                        rects.leftStripe.height,
+                        -1.0,
+                    )
+                )
+            }
+            if (left != null && right != null) {
+                val bounds = WorkbenchRect(left.right, left.y, gap, left.height)
+                add(
+                    Divider(
+                        ToolWindowZone.BOTTOM_LEFT,
+                        Kind.BOTTOM_COLUMNS,
+                        bounds,
+                        left.width,
+                        dockWidth - gap,
+                    )
+                )
+            }
+            for (anchor in listOf(ToolWindowAnchor.LEFT, ToolWindowAnchor.RIGHT)) {
+                val upper = ToolWindowZone.of(anchor, true)
+                val lower = ToolWindowZone.of(anchor, false)
+                val first = rects.zone(upper)?.rect
+                val second = rects.zone(lower)?.rect
+                val column = first ?: second ?: continue
+                val zone = if (first == null) lower else upper
+                val onLeft = anchor == ToolWindowAnchor.LEFT
+                val bounds = WorkbenchRect(
+                    if (onLeft) column.right else column.x - gap,
+                    rects.editor.y,
+                    gap,
+                    rects.editor.height,
+                )
+                add(
+                    Divider(
+                        zone,
+                        Kind.COLUMN,
+                        bounds,
+                        column.width,
+                        dockWidth,
+                        if (onLeft) 1.0 else -1.0,
+                    )
+                )
+                if (first != null && second != null) {
+                    val split = WorkbenchRect(first.x, first.bottom, first.width, gap)
                     add(
-                        ToolWindowZone.LEFT_TOP to WorkbenchRect(
-                            leftTop.rect.x,
-                            y,
-                            leftTop.rect.width,
-                            metrics().splitterSize,
+                        Divider(
+                            upper,
+                            Kind.SIDE_STACK,
+                            split,
+                            first.height,
+                            first.height + second.height,
                         )
                     )
                 }
-            }
-            val rightTop = rects.zone(ToolWindowZone.RIGHT_TOP)
-            val rightBottom = rects.zone(ToolWindowZone.RIGHT_BOTTOM)
-            if (rightTop != null && rightBottom != null) {
-                val y = (rightBottom.rect.y - metrics().splitterSize)
-                if (y > rightTop.rect.y) {
-                    add(
-                        ToolWindowZone.RIGHT_TOP to WorkbenchRect(
-                            rightTop.rect.x,
-                            y,
-                            rightTop.rect.width,
-                            metrics().splitterSize,
-                        )
-                    )
-                }
-            }
-            listOf(ToolWindowZone.LEFT_TOP, ToolWindowZone.RIGHT_TOP).forEach { zone ->
-                val panel = rects.zone(zone)
-                    ?: return@forEach
-
-                val splitter = if (zone == ToolWindowZone.LEFT_TOP) {
-                    panel.rect.right
-                } else {
-                    panel.rect.x - metrics().splitterSize
-                }
-                add(
-                    zone to WorkbenchRect(
-                        splitter,
-                        panel.rect.y,
-                        metrics().splitterSize,
-                        panel.rect.height,
-                    )
-                )
-            }
-            listOf(ToolWindowZone.LEFT_BOTTOM, ToolWindowZone.RIGHT_BOTTOM).forEach { zone ->
-                val panel = rects.zone(zone)
-                    ?: return@forEach
-
-                val splitter = if (zone == ToolWindowZone.LEFT_BOTTOM) {
-                    panel.rect.right
-                } else {
-                    panel.rect.x - metrics().splitterSize
-                }
-                add(
-                    zone to WorkbenchRect(
-                        splitter,
-                        panel.rect.y,
-                        metrics().splitterSize,
-                        panel.rect.height,
-                    )
-                )
-            }
-            val bottomLeft = rects.zone(ToolWindowZone.BOTTOM_LEFT)
-            val bottomRight = rects.zone(ToolWindowZone.BOTTOM_RIGHT)
-            if (bottomLeft != null && bottomRight != null) {
-                add(
-                    ToolWindowZone.BOTTOM_LEFT to WorkbenchRect(
-                        bottomRight.rect.x - metrics().splitterSize,
-                        bottomRight.rect.y,
-                        metrics().splitterSize,
-                        bottomRight.rect.height,
-                    )
-                )
-            }
-            val bottomPanels = listOfNotNull(bottomLeft, bottomRight)
-            if (bottomPanels.isNotEmpty()) {
-                val target = if (bottomLeft != null) {
-                    ToolWindowZone.BOTTOM_LEFT
-                } else {
-                    ToolWindowZone.BOTTOM_RIGHT
-                }
-                val left = bottomPanels.minOf { it.rect.x }
-                val right = bottomPanels.maxOf { it.rect.right }
-                val top = bottomPanels.minOf { it.rect.y } - metrics().splitterSize
-                add(
-                    target to WorkbenchRect(
-                        left,
-                        top,
-                        right - left,
-                        metrics().splitterSize,
-                    )
-                )
             }
         }
 
@@ -228,18 +246,13 @@ class WorkbenchChrome(
         mouseY: Int,
     ) {
         if (hit.contains(mouseX, mouseY)) {
-            extractor.fill(
-                hit.x, hit.y,
-                hit.x + hit.w, hit.y + hit.h,
-                ColorTokens.HOVER
-            )
+            Surface.fill(extractor, hit.x, hit.y, hit.w, hit.h, ColorTokens.HOVER)
         }
     }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
         val mx = event.x().toInt()
         val my = event.y().toInt()
-        val rects = rects()
 
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             stripeHits.firstOrNull { it.contains(mx, my) }?.toolWindow?.let {
@@ -253,76 +266,14 @@ class WorkbenchChrome(
             return false
         }
 
-        zoneSplitters(rects).forEach { (zone, splitter) ->
-            if (splitter.inflated(3).contains(mx, my)) {
-                val widthDrag = splitter.width <= splitter.height
-                val sideHorizontal = !widthDrag &&
-                        (zone == ToolWindowZone.LEFT_TOP || zone == ToolWindowZone.RIGHT_TOP)
-                if (doubleClick) {
-                    when {
-                        sideHorizontal -> onSetSideSplitFraction(DEFAULT_SIDE_SPLIT)
-                        widthDrag && zone.isBottom -> onSetSplitFraction(zone, 0.5)
-                        else -> onSetFraction(zone, DEFAULT_FRACTION[zone] ?: 0.26)
-                    }
-                } else {
-                    val target = when {
-                        widthDrag && zone == ToolWindowZone.LEFT_BOTTOM -> ToolWindowZone.LEFT_TOP
-                        widthDrag && zone == ToolWindowZone.RIGHT_BOTTOM -> ToolWindowZone.RIGHT_TOP
-                        else -> zone
-                    }
-                    val startFraction = if (sideHorizontal) {
-                        state().layout.sideSplitFraction
-                    } else {
-                        state().layout.zone(target).let {
-                            if (widthDrag && target.isBottom) it.splitFraction else it.fraction
-                        }
-                    }
-                    val direction = when {
-                        sideHorizontal -> 1.0
-                        widthDrag && (target == ToolWindowZone.LEFT_TOP || target == ToolWindowZone.LEFT_BOTTOM) -> 1.0
-                        widthDrag -> -1.0
-                        else -> -1.0
-                    }
-                    val span = when {
-                        sideHorizontal -> {
-                            val left = (rects.zone(ToolWindowZone.LEFT_TOP)?.rect?.height ?: 0) +
-                                    (rects.zone(ToolWindowZone.LEFT_BOTTOM)?.rect?.height ?: 0)
-                            val right = (rects.zone(ToolWindowZone.RIGHT_TOP)?.rect?.height ?: 0) +
-                                    (rects.zone(ToolWindowZone.RIGHT_BOTTOM)?.rect?.height ?: 0)
-                            maxOf(left, right)
-                        }
-
-                        widthDrag && target.isBottom ->
-                            rects.rightStripe.x - rects.leftStripe.right
-
-                        widthDrag -> width - rects.leftStripe.width - rects.rightStripe.width
-
-                        else -> rects.leftStripe.height
-                    }
-                    dragging = target
-                    draggingWidth = widthDrag
-                    draggingSideSplit = sideHorizontal
-                    dragAxisX = widthDrag
-                    drag = ResizeDrag(
-                        startFraction = startFraction,
-                        startPosition = if (widthDrag) mx else my,
-                        span = span.coerceAtLeast(1),
-                        direction = direction,
-                    )
-                }
-                return true
-            }
-        }
-
         headerHits.firstOrNull { it.contains(mx, my) }?.let { hit ->
             when {
+                hit.console != null -> onConsole(hit.console)
+                hit.problem != null -> onProblems(hit.problem)
                 hit.hideZone != null -> onHideZone(hit.hideZone)
                 hit.pinZone != null -> onTogglePin(hit.pinZone)
-                hit.toolWindow != null -> if (doubleClick) {
-                    onToggleMaximized(hit.toolWindow)
-                } else {
-                    onToolWindow(hit.toolWindow)
-                }
+                hit.action != null -> onAction(hit.action)
+                hit.toolWindow != null && doubleClick -> onToggleMaximized(hit.toolWindow)
             }
             return true
         }
@@ -332,8 +283,14 @@ class WorkbenchChrome(
             return true
         }
 
+        emptyHits.firstOrNull { it.contains(mx, my) }?.action?.let {
+            onAction(it)
+            return true
+        }
         toolbarHits.firstOrNull { it.contains(mx, my) }?.let { hit ->
-            if (hit.action == MENU_ACTION) onMainMenu(mx, my) else hit.action?.let(onAction)
+            if (hit.action == MENU_ACTION) onMainMenu(hit.x, hit.y + hit.h) else hit.action?.let(
+                onAction
+            )
             return true
         }
         breadcrumbHits.firstOrNull { it.contains(mx, my) }?.segment?.let {
@@ -347,21 +304,48 @@ class WorkbenchChrome(
         return false
     }
 
+    fun beginResize(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
+        if (event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false
+        val mx = event.x().toInt()
+        val my = event.y().toInt()
+        val divider = zoneSplitters(rects()).firstOrNull { it.hit(mx, my) } ?: return false
+        if (doubleClick) {
+            when (divider.kind) {
+                Kind.SIDE_STACK -> onSetSideSplitFraction(DEFAULT_SIDE_SPLIT)
+                Kind.BOTTOM_COLUMNS -> onSetSplitFraction(divider.zone, 0.5)
+                else -> onSetFraction(divider.zone, DEFAULT_FRACTION.getValue(divider.zone))
+            }
+        } else {
+            dragging = divider
+            drag = divider.start(mx, my)
+        }
+        return true
+    }
+
     override fun mouseDragged(
         event: MouseButtonEvent,
         dragX: Double,
         dragY: Double,
     ): Boolean {
-        val zone = dragging ?: return false
+        val divider = dragging ?: return false
         val dragState = drag ?: return false
-        val position = if (dragAxisX) event.x().toInt() else event.y().toInt()
+        val position = if (divider.kind.xAxis) event.x().toInt() else event.y().toInt()
         val next = dragState.fractionAt(position)
-        if (draggingSideSplit) {
-            onSetSideSplitFraction(next.coerceIn(0.15, 0.85))
-        } else if (draggingWidth && zone.isBottom) {
-            onSetSplitFraction(zone, next.coerceIn(0.20, 0.80))
-        } else {
-            onSetFraction(zone, next.coerceIn(0.12, 0.5))
+        when (divider.kind) {
+            Kind.SIDE_STACK -> onSetSideSplitFraction(next.coerceIn(0.15, 0.85))
+            Kind.BOTTOM_COLUMNS -> onSetSplitFraction(
+                divider.zone,
+                next.coerceIn(
+                    ZoneLayout.MIN_SPLIT_FRACTION,
+                    ZoneLayout.MAX_SPLIT_FRACTION,
+                ),
+            )
+
+            else ->
+                onSetFraction(
+                    divider.zone,
+                    next.coerceIn(ZoneLayout.MIN_FRACTION, ZoneLayout.MAX_FRACTION)
+                )
         }
         return true
     }
@@ -369,7 +353,6 @@ class WorkbenchChrome(
     override fun mouseReleased(event: MouseButtonEvent): Boolean {
         if (dragging == null) return false
         dragging = null
-        draggingSideSplit = false
         drag = null
         return true
     }
@@ -378,29 +361,22 @@ class WorkbenchChrome(
         output.add(NarratedElementType.TITLE, message)
     }
 
-    private fun WorkbenchRect.inflated(delta: Int): WorkbenchRect =
-        WorkbenchRect(
-            x - delta,
-            y - delta,
-            width + delta * 2,
-            height + delta * 2,
-        )
-
     internal fun metrics(): WorkbenchMetrics =
         WorkbenchMetrics(
-            toolbarHeight = SizeTokens.TOOLBAR,
+            toolbarHeight = if (height < 300) 32 else SizeTokens.TOOLBAR,
             statusHeight = SizeTokens.STATUS_BAR,
-            iconStripeWidth = SizeTokens.TOOL_WINDOW_STRIPE,
+            iconStripeWidth = if (width < 480) 30 else SizeTokens.TOOL_WINDOW_STRIPE,
             labelsStripeWidth = SizeTokens.TOOL_WINDOW_STRIPE_WITH_LABELS,
-            iconItemHeight = SizeTokens.TOOL_WINDOW_STRIPE_ITEM,
+            iconItemHeight = if (height < 300) 28 else SizeTokens.TOOL_WINDOW_STRIPE_ITEM,
             labelsItemHeight = SizeTokens.TOOL_WINDOW_STRIPE_ITEM_WITH_LABELS,
             splitterSize = SizeTokens.SPLITTER,
             toolWindowHeaderHeight = SizeTokens.TOOL_WINDOW_HEADER,
             breadcrumbHeight = 20,
             minEditorWidth = 180,
-            minEditorHeight = 110,
+            minEditorHeight = 80,
             minSideWidth = 120,
-            minBottomHeight = 70,
+            minBottomHeight = 76,
+            narrowWidth = 360,
         )
 
     internal data class Hit(
@@ -413,6 +389,8 @@ class WorkbenchChrome(
         val toolWindow: ToolWindowId? = null,
         val hideZone: ToolWindowZone? = null,
         val pinZone: ToolWindowZone? = null,
+        val problem: ProblemsCommand? = null,
+        val console: ConsoleControl? = null,
     ) {
 
         fun contains(mouseX: Int, mouseY: Int): Boolean =

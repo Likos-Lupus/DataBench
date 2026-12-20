@@ -1,18 +1,17 @@
 package top.likoslupus.databench.client.widget
 
+import com.mojang.blaze3d.platform.cursor.CursorTypes
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.network.chat.Component
 import top.likoslupus.databench.client.render.toComponent
 import top.likoslupus.databench.client.theme.ColorTokens
 import top.likoslupus.databench.client.theme.IconRenderer
-import top.likoslupus.databench.client.theme.SizeTokens
 import top.likoslupus.databench.client.theme.SpacingTokens
 import top.likoslupus.databench.presentation.action.ActionIcon
 import top.likoslupus.databench.presentation.action.ActionId
 import top.likoslupus.databench.presentation.action.ActionIds
 import top.likoslupus.databench.presentation.state.WorkbenchUiState
 import top.likoslupus.databench.presentation.workbench.NavigationBarPosition
-import top.likoslupus.databench.presentation.workbench.WorkbenchRect
 import top.likoslupus.databench.presentation.workbench.WorkbenchRects
 
 internal fun WorkbenchChrome.drawBreadcrumbs(
@@ -22,98 +21,77 @@ internal fun WorkbenchChrome.drawBreadcrumbs(
     mouseX: Int,
     mouseY: Int,
 ) {
-    when (current.layout.navigationBar) {
-        NavigationBarPosition.TOP -> rects.breadcrumbs?.let { bar ->
-            extractor.fill(
-                bar.x, bar.y,
-                bar.right, bar.bottom,
-                ColorTokens.PANEL_SECONDARY
-            )
-            extractor.fill(
-
-                bar.x, bar.y,
-                bar.right, bar.y + 1,
-                ColorTokens.BORDER
-            )
-            drawSegments(
-                extractor,
-                bar,
-                bar.right - SpacingTokens.S,
-                mouseX, mouseY
-            )
-        }
-
-        NavigationBarPosition.STATUS -> drawSegments(
-            extractor,
-            rects.status,
-            rects.status.x + rects.status.width / 2,
-            mouseX,
-            mouseY,
-        )
-
-        NavigationBarPosition.HIDDEN -> Unit
+    val bar = when (current.layout.navigationBar) {
+        NavigationBarPosition.TOP -> rects.breadcrumbs ?: return
+        NavigationBarPosition.STATUS -> rects.status
+        NavigationBarPosition.HIDDEN -> return
     }
-}
-
-internal fun WorkbenchChrome.drawSegments(
-    extractor: GuiGraphicsExtractor,
-    bar: WorkbenchRect,
-    maxX: Int,
-    mouseX: Int,
-    mouseY: Int,
-) {
+    val top = bar == rects.breadcrumbs
+    if (top) extractor.fill(bar.x, bar.y, bar.right, bar.bottom, ColorTokens.PANEL)
+    val end = if (top) bar.right else statusStart
     val segments = breadcrumbs()
-    if (segments.isEmpty())
-        return
+    val mid = bar.y + bar.height / 2
+    var left = bar.x + SpacingTokens.M
+    var room = end - left - SpacingTokens.M
+    if (segments.isEmpty() || room < 32) return
+    val labelLimit = minOf(168, (room / 3).coerceAtLeast(64))
+    fun labelAt(index: Int) =
+        font.ellipsize(segments[index].label, minOf(labelLimit, room - 24))
 
-    val mid = bar.y + (bar.height - font.lineHeight) / 2
-    var cursor = bar.x + SpacingTokens.L
-    var shown = 0
-    val totalWidth = segments.sumOf { font.width(it.label) } + (segments.size - 1) * 14
-    if (totalWidth > maxX - cursor) {
-        extractor.text(font, "…", cursor, mid, ColorTokens.TEXT_DISABLED)
-        cursor += 10
-        shown = (segments.size - 2).coerceAtLeast(0)
+    var first = segments.lastIndex
+    var required = font.width(labelAt(first)) + 24
+    while (first > 0) {
+        val extra = font.width(labelAt(first - 1)) + 40
+        if (required + extra > room) break
+        required += extra
+        first--
     }
-    segments.drop(shown).forEachIndexed { index, segment ->
-        val labelWidth = font.width(segment.label)
-        if (cursor + labelWidth > maxX) return@forEachIndexed
+    for (i in first..segments.lastIndex) {
+        val segment = segments[i]
+        val label = labelAt(i)
         val hit = WorkbenchChrome.Hit(
-            cursor - 2,
-            bar.y,
-            labelWidth + 4,
-            bar.height,
+            left,
+            bar.y + 2,
+            font.width(label) + 24,
+            bar.height - 4,
             null,
-            segment = segment
+            segment,
         )
-        if (hit.contains(mouseX, mouseY)) {
-            extractor.fill(
-                hit.x,
-                hit.y + 1,
-                hit.x + hit.w,
-                hit.y + hit.h - 1,
-                ColorTokens.HOVER
+        drawHover(extractor, hit, mouseX, mouseY)
+        if (hit.contains(mouseX, mouseY)) extractor.requestCursor(CursorTypes.POINTING_HAND)
+        if (label != segment.label && hit.contains(mouseX, mouseY)) {
+            extractor.setTooltipForNextFrame(
+                font,
+                Component.literal(segment.label),
+                (mouseX * uiScale()).toInt(),
+                (mouseY * uiScale()).toInt(),
             )
         }
+        val icon = segment.target?.icon ?: when {
+            segment.path == null -> ActionIcon.WORKSPACE
+            segment.path.isPackRoot -> ActionIcon.PACK
+            segment.isFile -> IconRenderer.fileIcon(segment.label)
+            else -> ActionIcon.FOLDER
+        }
+        IconRenderer.draw(extractor, icon, left + 2, mid - 8)
         extractor.text(
             font,
-            segment.label,
-            cursor,
-            mid,
-            if (segment.isFile) ColorTokens.TEXT_PRIMARY else ColorTokens.TEXT_SECONDARY,
+            label,
+            left + 20,
+            mid - font.lineHeight / 2,
+            if (segment.isFile || i == segments.lastIndex) {
+                ColorTokens.TEXT_PRIMARY
+            } else {
+                ColorTokens.TEXT_SECONDARY
+            },
+            false,
         )
         breadcrumbHits += hit
-        cursor += labelWidth
-        if (index < segments.size - 1) {
-            IconRenderer.draw(
-                extractor,
-                ActionIcon.CHEVRON_RIGHT,
-                cursor + 1,
-                mid - SizeTokens.ICON_SMALL / 2 + 1,
-                SizeTokens.ICON_SMALL,
-            )
-            cursor += 14
+        if (i < segments.lastIndex) {
+            IconRenderer.draw(extractor, ActionIcon.CHEVRON_RIGHT, left + hit.w, mid - 8)
         }
+        left += hit.w + 16
+        room -= hit.w + 16
     }
 }
 
@@ -125,111 +103,76 @@ internal fun WorkbenchChrome.drawStatus(
     mouseY: Int,
 ) {
     val bar = rects.status
-    extractor.fill(
-        bar.x, bar.y,
-        bar.right, bar.bottom,
-        ColorTokens.PANEL_SECONDARY
-    )
-    extractor.fill(
-        bar.x, bar.y,
-        bar.right, bar.y + 1,
-        ColorTokens.BORDER
-    )
     val status = current.status
-    val mid = bar.y + (bar.height - font.lineHeight) / 2
+    val mid = bar.y + bar.height / 2
+    extractor.fill(bar.x, bar.y, bar.right, bar.bottom, ColorTokens.PANEL)
+    extractor.fill(bar.x, bar.y, bar.right, bar.y + 1, ColorTokens.BORDER)
+    var cursor = bar.right - SpacingTokens.M
+    val limit =
+        if (current.layout.navigationBar == NavigationBarPosition.STATUS) bar.width / 3 else 0
 
-    if (current.layout.navigationBar != NavigationBarPosition.STATUS) {
-        var left = bar.x + SpacingTokens.L
-
-        fun leftStatus(text: String, color: Int = ColorTokens.TEXT_SECONDARY) {
-            if (text.isEmpty())
-                return
-
-            extractor.text(font, text, left, mid, color)
-            left += font.width(text) + SpacingTokens.M
+    fun item(text: String, action: ActionId? = null, color: Int = ColorTokens.TEXT_SECONDARY) {
+        val w = font.width(text) + SpacingTokens.XL
+        if (text.isBlank() || cursor - w < limit) return
+        cursor -= w
+        val hit = WorkbenchChrome.Hit(cursor, bar.y + 2, w, bar.height - 4, action)
+        if (action != null) {
+            drawHover(extractor, hit, mouseX, mouseY)
+            statusHits += hit
         }
-
-        if (status.busy) {
-            leftStatus(
-                Component.translatable("screen.databench.working").string,
-                ColorTokens.ACCENT,
-            )
-        }
-
-        if (status.readOnly) {
-            leftStatus("RO", ColorTokens.TEXT_PRIMARY)
-        }
+        extractor.text(
+            font,
+            text,
+            cursor + SpacingTokens.M,
+            mid - font.lineHeight / 2,
+            color,
+            false,
+        )
     }
-
-    val right = buildString {
-        append("Ln ${status.line}, Col ${status.column}")
-        if (status.selectionCount > 1) {
-            append("  ")
-            append(
-                Component.translatable(
-                    "status.databench.carets",
-                    status.selectionCount,
-                ).string
-            )
-        }
-        if (status.selectionLength > 0) {
-            append("  Sel ${status.selectionLength}")
-        }
-        status.language?.let { append("  $it") }
-        append("  ${status.encoding}")
-        append("  ${status.lineEndings}")
-        append("  ${status.profile}")
+    if (current.activeDocumentId != null) {
         if (status.readOnly) {
-            append("  RO")
+            cursor -= 20
+            IconRenderer.draw(extractor, ActionIcon.LOCK, cursor, mid - 8)
         }
-        if (status.dirty) {
-            append("  ${Component.translatable("status.databench.modified").string}")
-        }
+        if (status.dirty)
+            item(
+                Component.translatable("status.databench.modified").string,
+                ActionIds.FILE_SAVE_ALL,
+                ColorTokens.LINK,
+            )
+        item("${status.line}:${status.column}", color = ColorTokens.TEXT_PRIMARY)
+        if (status.selectionCount > 1)
+            item(Component.translatable("status.databench.carets", status.selectionCount).string)
+        if (status.selectionLength > 0)
+            item(Component.translatable("status.databench.selected", status.selectionLength).string)
+        status.language?.let { item(it, ActionIds.TOOLWINDOW_STRUCTURE) }
+        item(status.encoding)
+        item(status.lineEndings)
     }
-    val rightLeft = bar.right - SpacingTokens.L - font.width(right)
-    extractor.text(font, right, rightLeft, mid, ColorTokens.TEXT_SECONDARY)
-
-    var cursor = rightLeft - SpacingTokens.M
-    fun rightStatus(
-        text: String,
-        action: ActionId,
-    ) {
-        if (text.isEmpty()) return
-        val width = font.width(text)
-        val left = cursor - width
-        if (left < bar.x + bar.width / 2) return
-        val hit = WorkbenchChrome.Hit(left - 2, bar.y, width + 4, bar.height, action)
-        if (hit.contains(mouseX, mouseY)) {
-            extractor.fill(
-                hit.x,
-                hit.y + 1,
-                hit.x + hit.w,
-                hit.y + hit.h - 1,
-                ColorTokens.HOVER
-            )
-            extractor.text(
-                font,
-                text,
-                left, mid,
-                ColorTokens.TEXT_PRIMARY
-            )
+    if (status.busy)
+        item(Component.translatable("screen.databench.working").string, color = ColorTokens.LINK)
+    val problems = current.problems
+    if (problems.errorCount > 0 || problems.warningCount > 0) {
+        val key = if (problems.items.size == 1) {
+            "status.databench.problem"
         } else {
-            extractor.text(
-                font,
-                text,
-                left, mid,
-                ColorTokens.TEXT_SECONDARY
-            )
+            "status.databench.problems"
         }
-        statusHits += hit
-        cursor = left - SpacingTokens.M
+        item(
+            Component.translatable(key, problems.items.size).string,
+            ActionIds.TOOLWINDOW_PROBLEMS,
+            if (problems.errorCount > 0) ColorTokens.ERROR else ColorTokens.WARNING,
+        )
     }
-
-    val serverLabel = when (status.server) {
+    item(status.profile, ActionIds.TOOLWINDOW_DATAPACK)
+    val server = when (status.server) {
         "Integrated" -> Component.translatable("status.databench.server.integrated").string
         "Disconnected" -> Component.translatable("status.databench.server.disconnected").string
         else -> status.server
     }
-    rightStatus(serverLabel, ActionIds.TOOLWINDOW_RUN)
-    rightStatus(status.indexing.toComponent().string, ActionIds.TOOLWINDOW_PROBLEMS)
+    item(server, ActionIds.TOOLWINDOW_RUN)
+    if (status.indexing.key != "status.databench.indexing.unavailable") {
+        item(status.indexing.toComponent().string, ActionIds.TOOLWINDOW_PROBLEMS)
+    }
+    statusStart = cursor
 }

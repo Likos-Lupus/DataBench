@@ -8,6 +8,7 @@ import top.likoslupus.databench.client.theme.IconRenderer
 import top.likoslupus.databench.client.theme.SizeTokens
 import top.likoslupus.databench.client.theme.SpacingTokens
 import top.likoslupus.databench.presentation.action.ActionIcon
+import top.likoslupus.databench.presentation.action.ActionId
 import top.likoslupus.databench.presentation.action.ActionIds
 import top.likoslupus.databench.presentation.state.WorkbenchUiState
 import top.likoslupus.databench.presentation.workbench.WorkbenchRects
@@ -19,91 +20,96 @@ internal fun WorkbenchChrome.drawToolbar(
     mouseX: Int,
     mouseY: Int,
 ) {
-    val top = rects.toolbar
-    extractor.fill(
-        top.x, top.y,
-        top.right, top.bottom,
-        ColorTokens.PANEL
-    )
-    extractor.fill(
-        top.x, top.bottom - 1,
-        top.right, top.bottom,
-        ColorTokens.BORDER
-    )
-
-    val menu = WorkbenchChrome.Hit(
-        x + SpacingTokens.S, y + 3,
-        22, 20,
-        WorkbenchChrome.MENU_ACTION
-    )
-    drawHover(extractor, menu, mouseX, mouseY)
-    extractor.text(
-        font,
-        "≡",
-        menu.x + 6, menu.y + (menu.h - font.lineHeight) / 2,
-        ColorTokens.TEXT_PRIMARY,
-    )
-    toolbarHits += menu
-
-    val project = WorkbenchChrome.Hit(
-        menu.x + menu.w + SpacingTokens.XS, y + 3,
-        font.width(current.workspaceName) + 46, 20,
-        ActionIds.WORKSPACE_OPEN,
-    )
-    drawHover(extractor, project, mouseX, mouseY)
-    IconRenderer.draw(
-        extractor,
-        ActionIcon.WORKSPACE,
-        project.x + 4,
-        project.y + 3,
-        SizeTokens.ICON_SMALL
-    )
-    extractor.text(
-        font,
-        current.workspaceName,
-        project.x + 24, project.y + (project.h - font.lineHeight) / 2,
-        ColorTokens.TEXT_PRIMARY,
-    )
-    IconRenderer.draw(
-        extractor,
-        ActionIcon.CHEVRON_DOWN,
-        project.x + project.w - 13, project.y + 5,
-        SizeTokens.ICON_SMALL,
-    )
-    toolbarHits += project
-
-    val rightActions = listOf(
-        ActionIds.FILE_SAVE_ALL to ActionIcon.SAVE,
-        ActionIds.NAVIGATION_SEARCH_EVERYWHERE to ActionIcon.SEARCH,
-        ActionIds.SETTINGS_OPEN to ActionIcon.SETTINGS,
-    )
-    var actionX = x + width - 28
-    rightActions.asReversed().forEach { (id, icon) ->
-        val action = current.actionStates[id]
-        val hit = WorkbenchChrome.Hit(
-            actionX, y + 3,
-            22, 20,
-            id
-        )
-        drawHover(extractor, hit, mouseX, mouseY)
+    val bar = rects.toolbar
+    extractor.fill(bar.x, bar.y, bar.right, bar.bottom, ColorTokens.TOOLBAR)
+    extractor.fill(bar.x, bar.bottom - 1, bar.right, bar.bottom, ColorTokens.BORDER)
+    val size = minOf(bar.height - SpacingTokens.L, SizeTokens.TOOLBAR_BUTTON)
+    val middle = bar.y + bar.height / 2
+    val y = middle - size / 2
+    val gap = SpacingTokens.XS
+    val menu = WorkbenchChrome.Hit(SpacingTokens.M, y, size, size, WorkbenchChrome.MENU_ACTION)
+    val hits = ArrayList<WorkbenchChrome.Hit>()
+    fun button(hit: WorkbenchChrome.Hit, icon: ActionIcon, caption: String? = null) {
+        val action = current.actionStates[hit.action]
+        val enabled = action?.enabled != false
+        if (enabled) {
+            hits += hit
+            drawHover(extractor, hit, mouseX, mouseY)
+        }
+        val iconLeft = hit.x + (size - SizeTokens.ICON_NORMAL) / 2
         IconRenderer.draw(
             extractor,
-            action?.action?.icon ?: icon,
-            hit.x + 3,
-            hit.y + 2,
-            SizeTokens.ICON_SMALL,
+            icon,
+            iconLeft,
+            middle - 8,
+            tint = if (enabled) -1 else ColorTokens.DISABLED_ICON,
         )
+        if (caption != null) {
+            extractor.text(
+                font,
+                caption,
+                hit.x + size,
+                middle - font.lineHeight / 2,
+                ColorTokens.TEXT_PRIMARY,
+                false,
+            )
+            IconRenderer.draw(
+                extractor,
+                ActionIcon.CHEVRON_DOWN,
+                hit.x + hit.w - 18,
+                middle - 6,
+                SizeTokens.ICON_SMALL,
+            )
+        }
         if (hit.contains(mouseX, mouseY)) {
-            val label = action?.action?.label?.toComponent()?.string ?: ""
-            val shortcut = action?.shortcut
+            val hint = listOfNotNull(
+                action?.action?.label?.toComponent()?.string
+                    ?: Component.translatable("screen.databench.menu").string,
+                action?.shortcut,
+                action?.availability?.reason?.toComponent()?.string,
+            ).joinToString("  ")
             extractor.setTooltipForNextFrame(
                 font,
-                Component.literal(if (shortcut != null) "$label  $shortcut" else label),
+                Component.literal(hint),
                 (mouseX * uiScale()).toInt(),
                 (mouseY * uiScale()).toInt(),
             )
         }
-        toolbarHits += hit
-        actionX -= 26
     }
+    button(menu, ActionIcon.MENU)
+    val left = menu.x + size + gap
+    var right = bar.right - SpacingTokens.M
+    fun action(id: ActionId, icon: ActionIcon) {
+        if (id !in current.actionStates || right - size < left + size * 2) return
+        right -= size
+        button(WorkbenchChrome.Hit(right, y, size, size, id), icon)
+        if (id == ActionIds.NOTIFICATIONS && current.notifications.unread > 0) {
+            extractor.fill(right + size - 9, y + 2, right + size - 3, y + 8, ColorTokens.PANEL)
+            extractor.fill(right + size - 8, y + 3, right + size - 4, y + 7, ColorTokens.ACCENT)
+        }
+        right -= gap
+    }
+    action(ActionIds.SETTINGS_OPEN, ActionIcon.SETTINGS)
+    action(ActionIds.NOTIFICATIONS, ActionIcon.BELL)
+    action(ActionIds.NAVIGATION_SEARCH_EVERYWHERE, ActionIcon.SEARCH)
+    action(ActionIds.FILE_SAVE_ALL, ActionIcon.SAVE)
+    if (right - left >= size * 4) {
+        right -= SpacingTokens.M
+        extractor.fill(right, middle - 8, right + 1, middle + 8, ColorTokens.BORDER_STRONG)
+        right -= SpacingTokens.M
+        action(ActionIds.DATAPACK_RUN_FUNCTION, ActionIcon.RUN)
+        action(ActionIds.DATAPACK_RELOAD, ActionIcon.REFRESH)
+        action(ActionIds.DATAPACK_VALIDATE, ActionIcon.CHECK)
+    }
+    if (right - left >= size) {
+        val text = font.ellipsize(current.workspaceName, right - left - size - 24)
+                .takeIf(String::isNotBlank)
+        val w = size + if (text != null) font.width(text) + 24 else 0
+        button(
+            WorkbenchChrome.Hit(left, y, w, size, ActionIds.WORKSPACE_OPEN),
+            ActionIcon.WORKSPACE,
+            text,
+        )
+    }
+    toolbarHits = hits
 }

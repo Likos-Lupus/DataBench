@@ -1,10 +1,14 @@
 package top.likoslupus.databench.client.screen
 
+import net.minecraft.network.chat.Component
+import top.likoslupus.databench.client.theme.IconRenderer
 import top.likoslupus.databench.client.widget.PopupMenuItem
 import top.likoslupus.databench.core.document.DocumentId
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
+import top.likoslupus.databench.presentation.action.ActionIcon
 import top.likoslupus.databench.presentation.action.ActionId
 import top.likoslupus.databench.presentation.action.ActionIds
+import top.likoslupus.databench.presentation.action.ActionRegistry
 import top.likoslupus.databench.presentation.editor.EditorGroupId
 import top.likoslupus.databench.presentation.state.UiText
 import top.likoslupus.databench.presentation.state.WorkbenchUiState
@@ -31,10 +35,18 @@ internal fun DataBenchScreen.showMainMenu(x: Int, y: Int) {
         action(ActionIds.EDITOR_COPY),
         action(ActionIds.EDITOR_PASTE),
         action(ActionIds.EDITOR_SELECT_ALL),
+        action(ActionIds.EXTEND_SELECTION),
+        action(ActionIds.SHRINK_SELECTION),
+        action(ActionIds.SURROUND),
         action(ActionIds.EDITOR_FIND, separator = true),
         action(ActionIds.EDITOR_REPLACE),
         action(ActionIds.EDITOR_FIND_NEXT),
         action(ActionIds.EDITOR_FIND_PREVIOUS),
+        action(ActionIds.EDITOR_COMPLETE, separator = true),
+        action(ActionIds.EDITOR_SMART_COMPLETE),
+        action(ActionIds.EDITOR_CONTEXT_ACTIONS),
+        action(ActionIds.EDITOR_REFORMAT),
+        action(ActionIds.REFACTOR_THIS),
         action(ActionIds.EDITOR_DELETE_LINE, separator = true),
         action(ActionIds.EDITOR_DUPLICATE),
         action(ActionIds.EDITOR_JOIN_LINES),
@@ -55,26 +67,47 @@ internal fun DataBenchScreen.showMainMenu(x: Int, y: Int) {
         action(ActionIds.TOOLWINDOW_DATAPACK),
         action(ActionIds.TOOLWINDOW_PROBLEMS, separator = true),
         action(ActionIds.TOOLWINDOW_RUN),
-        action(ActionIds.TOOLWINDOW_OUTPUT),
+        action(ActionIds.CONSOLE),
+        action(ActionIds.NOTIFICATIONS),
         action(ActionIds.TOOLWINDOW_SEARCH_RESULTS),
         action(ActionIds.VIEW_TOGGLE_STRIPE_LABELS, separator = true),
         action(ActionIds.VIEW_TOGGLE_BREADCRUMBS),
-        action(ActionIds.VIEW_RESET_LAYOUT),
+        action(ActionIds.ZOOM_IN, separator = true),
+        action(ActionIds.ZOOM_OUT),
+        action(ActionIds.ZOOM_RESET),
+        action(ActionIds.VIEW_RESET_LAYOUT, separator = true),
         action(ActionIds.VIEW_HIDE_ALL_WINDOWS, separator = true),
-    )
+    ).filter { it.actionId in state.actionStates }
     val navigate = listOf(
-        action(ActionIds.NAVIGATION_SEARCH_EVERYWHERE),
+        action(ActionIds.NAVIGATION_BACK),
+        action(ActionIds.NAVIGATION_FORWARD),
+        action(ActionIds.NAVIGATION_SEARCH_EVERYWHERE, separator = true),
         action(ActionIds.NAVIGATION_FIND_ACTION),
         action(ActionIds.NAVIGATION_GO_TO_FILE),
+        action(ActionIds.GO_TO_SYMBOL),
+        action(ActionIds.NAVIGATION_GO_TO_DEFINITION),
+        action(ActionIds.NAVIGATION_SHOW_USAGES),
+        action(ActionIds.NAVIGATION_FIND_USAGES),
+        action(ActionIds.CALL_HIERARCHY),
+        action(ActionIds.CALLERS),
+        action(ActionIds.CALLEES),
+        action(ActionIds.BOOKMARKS),
+        action(ActionIds.DOCUMENTATION),
         action(ActionIds.NAVIGATION_RECENT_FILES),
+        action(ActionIds.RECENT_LOCATIONS),
+        action(ActionIds.PREVIOUS_TAB),
+        action(ActionIds.NEXT_TAB),
+        action(ActionIds.FIND_TODOS),
+        action(ActionIds.RESOURCE_PREVIEW),
         action(ActionIds.NAVIGATION_NEXT_PROBLEM, separator = true),
         action(ActionIds.NAVIGATION_PREVIOUS_PROBLEM),
-    )
+    ).filter { it.actionId in state.actionStates }
     val run = listOf(
+        action(ActionIds.CONSOLE),
         action(ActionIds.DATAPACK_VALIDATE),
         action(ActionIds.DATAPACK_RELOAD),
         action(ActionIds.DATAPACK_RUN_FUNCTION),
-    )
+    ).filter { it.actionId in state.actionStates }
     val tools = listOf(
         action(ActionIds.SETTINGS_OPEN),
         action(ActionIds.KEYMAP_OPEN),
@@ -100,7 +133,7 @@ internal fun DataBenchScreen.showStripeMenu(id: ToolWindowId, x: Int, y: Int) {
     val zone = state.layout.zoneOf(id) ?: ToolWindowZone.LEFT_TOP
     val toggleNames = PopupMenuItem(
         label = UiText("screen.databench.toolwindow.showNames"),
-        shortcut = if (state.layout.showStripeLabels) "✓" else null,
+        icon = if (state.layout.showStripeLabels) ActionIcon.CHECK else null,
         onSelected = { viewModel.dispatch(WorkbenchIntent.ToggleStripeLabels) },
     )
     val windows = state.layout.windowsFor(zone).map { item(it.actionId, state) }
@@ -140,8 +173,10 @@ internal fun DataBenchScreen.showProjectContext(path: WorkspacePath?, x: Int, y:
     val entry = path?.let(viewModel::entry)
     val ids = buildList {
         if (entry?.isDirectory == false) {
+            if (path.fileName?.endsWith(".mcfunction") == true) add(ActionIds.DATAPACK_RUN_FUNCTION)
             add(ActionIds.FILE_OPEN)
             add(ActionIds.FILE_RENAME)
+            add(ActionIds.COPY_RESOURCE)
             add(ActionIds.FILE_MOVE)
             add(ActionIds.FILE_DELETE)
             add(ActionIds.FILE_COPY_PATH)
@@ -193,6 +228,15 @@ internal fun DataBenchScreen.showTabContext(documentId: DocumentId, x: Int, y: I
 internal fun DataBenchScreen.showEditorContext(x: Int, y: Int) {
     val state = viewModel.state
     val ids = listOf(
+        ActionIds.EDITOR_CONTEXT_ACTIONS,
+        ActionIds.NAVIGATION_GO_TO_DEFINITION,
+        ActionIds.NAVIGATION_SHOW_USAGES,
+        ActionIds.NAVIGATION_FIND_USAGES,
+        ActionIds.CALLERS,
+        ActionIds.CALLEES,
+        ActionIds.REFACTOR_THIS,
+        ActionIds.EDITOR_REFORMAT,
+        ActionIds.BOOKMARK,
         ActionIds.EDITOR_UNDO,
         ActionIds.EDITOR_REDO,
         ActionIds.EDITOR_CUT,
@@ -208,14 +252,19 @@ internal fun DataBenchScreen.showEditorContext(x: Int, y: Int) {
         ActionIds.EDITOR_UNFOLD,
         ActionIds.FILE_SAVE,
         ActionIds.FILE_REVERT,
-    )
+    ).filter { it in state.actionStates }
     openPopup(
-        x, y,
-        ids.mapIndexed { index, id ->
+        x,
+        y,
+        ids.map { id ->
             item(
                 id,
                 state,
-                separatorBefore = index == 6 || index == 8 || index == 13,
+                separatorBefore = id in setOf(
+                    ActionIds.EDITOR_UNDO,
+                    ActionIds.EDITOR_CUT,
+                    ActionIds.EDITOR_FIND,
+                ),
             )
         },
     )
@@ -232,7 +281,12 @@ internal fun DataBenchScreen.showTabOverflow(group: EditorGroupId, x: Int, y: In
     val items = tabs.map { tab ->
         PopupMenuItem(
             label = UiText.literal(tab.name),
-            shortcut = if (tab.dirty) "modified" else null,
+            icon = IconRenderer.fileIcon(tab.path.fileName.orEmpty()),
+            shortcut = if (tab.dirty) {
+                Component.translatable("status.databench.modified").string
+            } else {
+                null
+            },
             onSelected = {
                 viewModel.dispatch(WorkbenchIntent.ActivateGroup(group))
                 viewModel.dispatch(WorkbenchIntent.ActivateDocument(tab.documentId))
@@ -252,11 +306,27 @@ internal fun item(
 ): PopupMenuItem {
     val action = state.actionStates[id]
     return PopupMenuItem(
-        label = action?.action?.label ?: UiText.literal(id.value),
+        label = action?.action?.label ?: ActionRegistry.get(id)?.label ?: UiText.literal(id.value),
         actionId = id,
+        icon = action?.action?.icon,
         enabled = action?.enabled ?: false,
         reason = action?.availability?.reason,
         shortcut = action?.shortcut,
         separatorBefore = separatorBefore,
     )
+}
+
+internal fun DataBenchScreen.showRefactorings() {
+    val ids = listOf(
+        ActionIds.RENAME_RESOURCE,
+        ActionIds.MOVE_RESOURCE,
+        ActionIds.RENAME_NAMESPACE,
+        ActionIds.RENAME_OBJECTIVE,
+        ActionIds.RENAME_MACRO,
+        ActionIds.COPY_RESOURCE,
+        ActionIds.EXTRACT_FUNCTION,
+        ActionIds.INLINE_FUNCTION,
+        ActionIds.SAFE_DELETE,
+    )
+    openPopup(width / 2 - 90, height / 2 - 70, ids.map { item(it, viewModel.state) })
 }
