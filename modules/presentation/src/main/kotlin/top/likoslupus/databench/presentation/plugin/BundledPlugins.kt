@@ -1,6 +1,10 @@
 package top.likoslupus.databench.presentation.plugin
 
+import top.likoslupus.databench.language.api.CancellationToken
+import top.likoslupus.databench.language.diagnostics.Diagnostic
 import top.likoslupus.databench.language.diagnostics.Inspections
+import top.likoslupus.databench.language.index.IndexSnapshot
+import top.likoslupus.databench.language.runtime.RuntimeLanguageSnapshot
 import top.likoslupus.databench.presentation.action.ActionIds
 import top.likoslupus.databench.presentation.action.ActionRegistry
 import top.likoslupus.databench.presentation.state.UiText
@@ -29,12 +33,33 @@ private fun PluginExtensions.template(prefix: String, body: String, description:
     snippet(checkNotNull(LiveSnippet.parse(prefix, body, description = description)))
 }
 
+private class WorkspaceInspections : ProjectInspection {
+
+    private var previous: IndexSnapshot? = null
+    private var environment: RuntimeLanguageSnapshot? = null
+    private var issues: List<Diagnostic> = emptyList()
+
+    @Synchronized
+    override fun inspect(
+        index: IndexSnapshot,
+        runtime: RuntimeLanguageSnapshot?,
+        cancellation: CancellationToken,
+    ): List<Diagnostic> {
+        cancellation.throwIfCancelled()
+        if (index === previous && runtime === environment) return issues
+        val result = Inspections.inspect(index, runtime, cancellation = cancellation)
+        cancellation.throwIfCancelled()
+        previous = index
+        environment = runtime
+        issues = result
+        return result
+    }
+}
+
 internal fun bundledPlugins(): List<DataBenchPlugin> =
     listOf(
         Bundled("inspections") {
-            inspection { index, runtime, cancellation ->
-                Inspections.inspect(index, runtime, cancellation = cancellation)
-            }
+            inspection(WorkspaceInspections())
         },
         Bundled("hierarchy") {
             action(requireNotNull(ActionRegistry.get(ActionIds.CALL_HIERARCHY))) {

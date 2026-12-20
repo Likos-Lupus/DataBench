@@ -1,5 +1,6 @@
 package top.likoslupus.databench.presentation.workbench
 
+import top.likoslupus.databench.core.document.LineIndex
 import top.likoslupus.databench.core.document.TextEdit
 import top.likoslupus.databench.core.document.TextRange
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
@@ -9,9 +10,11 @@ import top.likoslupus.databench.language.completion.CompletionEngine
 import top.likoslupus.databench.language.completion.CompletionItem
 import top.likoslupus.databench.language.completion.CompletionRequest
 import top.likoslupus.databench.language.diagnostics.Diagnostic
+import top.likoslupus.databench.language.index.FileIndexEntry
 import top.likoslupus.databench.language.index.IndexSnapshot
 import top.likoslupus.databench.language.index.IndexStatus
 import top.likoslupus.databench.language.runtime.RuntimeLanguageSnapshot
+import top.likoslupus.databench.presentation.editor.EditorAnalysis
 import top.likoslupus.databench.presentation.editor.EditorViewModel
 import top.likoslupus.databench.presentation.state.MessageSeverity
 import top.likoslupus.databench.presentation.state.ProblemUiState
@@ -97,7 +100,13 @@ class WorkbenchIntelligence internal constructor(
     private var inspected: InspectionRevision? = null
     private var pending: InspectionRevision? = null
     private var liveJob: CancellationSource? = null
-    private var live = emptyMap<WorkspacePath, List<ProblemUiState>>()
+
+    private class FileDiagnostics(val entry: FileIndexEntry, val issues: List<Diagnostic>) {
+
+        var problems: List<ProblemUiState>? = null
+    }
+
+    private var live = mutableMapOf<WorkspacePath, FileDiagnostics>()
     private val awaiting = mutableSetOf<WorkspacePath>()
     private var indexing = false
     private var observed: EditorPosition? = null
@@ -116,8 +125,7 @@ class WorkbenchIntelligence internal constructor(
     var selected = 0
         private set
 
-    internal var diagnostics = emptyList<Diagnostic>()
-        private set
+    internal fun diagnostics(path: WorkspacePath) = live[path]?.issues.orEmpty()
 
     fun tick(editorFocused: Boolean, now: Long) {
         val api = services ?: return
@@ -148,8 +156,12 @@ class WorkbenchIntelligence internal constructor(
         if ((triggerAt ?: Long.MAX_VALUE) <= now) complete(smart = false, automatic = true)
     }
 
-    internal fun fileProblems(path: WorkspacePath): List<ProblemUiState> =
-        live[path].orEmpty()
+    internal fun fileProblems(path: WorkspacePath): List<ProblemUiState> {
+        val file = live[path] ?: return emptyList()
+        return file.problems ?: file.issues.sortedBy { it.range?.start ?: -1 }.map {
+            it.problem(file.entry, model.nextProblemId++)
+        }.also { file.problems = it }
+    }
 
     internal fun analyzing(path: WorkspacePath): Boolean =
         !model.invalidated && services != null && (indexing || pending != null || path in awaiting)
@@ -160,10 +172,7 @@ class WorkbenchIntelligence internal constructor(
     }
 
     internal fun documentChanged(path: WorkspacePath) {
-        if (path in live) {
-            live = live - path
-            diagnostics = diagnostics.filterNot { it.path == path }
-        }
+        live.remove(path)
         model.problems.removeAll { it.source.startsWith("Runtime:") && it.path == path }
         if (services != null) awaiting += path
         inspections.changed()
@@ -177,16 +186,14 @@ class WorkbenchIntelligence internal constructor(
         inspected = null
         awaiting.clear()
         indexing = false
-        diagnostics = emptyList()
-        live = emptyMap()
+        live.clear()
         inspections.invalidate()
     }
 
     internal fun pluginsChanged() {
         dismiss()
         snippet = null
-        diagnostics = emptyList()
-        live = emptyMap()
+        live.clear()
         index?.let { snapshot ->
             val order = runtime?.enabledPacks?.workspacePackOrder
             for (doc in model.documents.values) {
@@ -236,11 +243,36 @@ class WorkbenchIntelligence internal constructor(
         liveJob = cancel
         indexing = false
         val plugins = model.plugins
+        val documents = model.documents.values.associate { doc ->
+            doc.path to (doc.documentId to doc.session.document.snapshot())
+        }
         val stage = runCatching {
-            CompletableFuture.supplyAsync(
-                { plugins.inspect(snapshot, runtime, cancel.token) },
-                api.worker
-            )
+            CompletableFuture.supplyAsync({
+                val grouped = plugins.inspect(snapshot, runtime, cancel.token).asSequence()
+                        .filter { snapshot.files[it.path]?.accepts(it) == true }
+                        .groupBy { it.path }
+                        .mapValuesTo(HashMap()) { (path, issues) ->
+                            FileDiagnostics(snapshot.files.getValue(path), issues)
+                        }
+                val prepared = documents.mapValues { (path, document) ->
+                    cancel.token.throwIfCancelled()
+                    val entry = snapshot.files[path] ?: return@mapValues EditorAnalysis.EMPTY
+                    val (id, source) = document
+                    if (entry.isEditorBacked && (entry.stamp.documentId != id ||
+                                entry.documentVersion != source.version)
+                    ) return@mapValues null
+                    if (entry.contentHash != AnalysisStamp.contentHash(source.text)) return@mapValues null
+                    EditorAnalysis.of(
+                        source.version,
+                        entry.lines ?: LineIndex.of(source.text),
+                        entry,
+                        snapshot,
+                        grouped[path]?.issues.orEmpty(),
+                        runtime?.enabledPacks?.workspacePackOrder,
+                    )
+                }
+                grouped to prepared
+            }, api.worker)
         }.getOrElse { CompletableFuture.failedFuture(it) }
         stage.whenComplete { results, error ->
             model.onClient {
@@ -258,34 +290,27 @@ class WorkbenchIntelligence internal constructor(
                         MessageSeverity.ERROR,
                     )
                 } else {
+                    val (grouped, prepared) = results
                     val stale = model.documents.values.mapNotNullTo(hashSetOf()) { doc ->
-                        val stamp = snapshot.files[doc.path]?.stamp ?: return@mapNotNullTo null
-                        val current = if (stamp.documentId != null) {
-                            stamp.documentId == doc.documentId &&
-                                    stamp.documentVersion == doc.session.documentVersion
-                        } else {
-                            stamp.contentHash == AnalysisStamp.contentHash(doc.session.text)
-                        }
+                        val input = documents[doc.path] ?: return@mapNotNullTo null
+                        val current = doc.documentId == input.first &&
+                                doc.session.documentVersion == input.second.version &&
+                                prepared[doc.path] != null
                         doc.path.takeUnless { current }
                     }
                     awaiting.retainAll(stale)
-                    diagnostics = results.filter { issue ->
-                        issue.path !in stale && snapshot.files[issue.path]?.accepts(issue) == true
-                    }
-                    val byFile = diagnostics.groupBy { it.path }
-                    live = byFile.mapValues { (path, issues) ->
-                        val entry = snapshot.files.getValue(path)
-                        issues.sortedBy { it.range?.start ?: -1 }.map {
-                            it.problem(entry, model.nextProblemId++)
-                        }
-                    }
+                    stale.forEach(grouped::remove)
+                    live = grouped
                     for (doc in model.documents.values) {
+                        if (doc.path in stale) continue
                         val entry = snapshot.files[doc.path]
+                        val analysis = prepared[doc.path]
                         for (view in doc.sessions.values) {
-                            view.setAnalysis(
+                            if (analysis != null) view.installAnalysis(snapshot, analysis)
+                            else view.setAnalysis(
                                 entry,
                                 snapshot,
-                                byFile[doc.path].orEmpty(),
+                                diagnostics(doc.path),
                                 runtime?.enabledPacks?.workspacePackOrder,
                             )
                         }
@@ -367,7 +392,7 @@ class WorkbenchIntelligence internal constructor(
             api.runtime(),
             cancellation = cancel.token,
         )
-        val detail = diagnostics.firstOrNull { issue ->
+        val detail = diagnostics(view.path).firstOrNull { issue ->
             val range = issue.range
             issue.path == view.path && range != null && offset in range.start..range.end
         }?.let { translate?.invoke(it.problemText()) ?: it.message }

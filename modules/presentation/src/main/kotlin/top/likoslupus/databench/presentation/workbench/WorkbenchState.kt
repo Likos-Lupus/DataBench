@@ -7,12 +7,11 @@ import top.likoslupus.databench.presentation.action.ActionRegistry
 import top.likoslupus.databench.presentation.action.ActionUiState
 import top.likoslupus.databench.presentation.editor.EditorGroupId
 import top.likoslupus.databench.presentation.editor.EditorViewModel
-import top.likoslupus.databench.presentation.project.ProjectTreeFilter
 import top.likoslupus.databench.presentation.state.*
 
 internal fun WorkbenchViewModel.buildState(): WorkbenchUiState {
     val allRows = tree.rows()
-    val filteredRows = ProjectTreeFilter.filter(allRows, projectFilter)
+    val filteredRows = filteredTree.filter(allRows, projectFilter)
     val actionStates = buildActionStates()
     val active = activeDocument()
     val activeView = active?.sessions?.get(activeGroup)

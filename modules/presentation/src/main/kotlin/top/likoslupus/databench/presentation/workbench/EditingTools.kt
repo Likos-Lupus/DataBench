@@ -258,7 +258,7 @@ internal fun WorkbenchViewModel.contextActions() {
     val text = view.text
     val path = view.path
     val snapshot = intelligence.index ?: return
-    val diagnostics = intelligence.diagnostics
+    val diagnostics = intelligence.diagnostics(path)
     val commands = intelligence.runtime?.commandTree?.rootCommands.orEmpty()
     background({
         ResourceEditing.intentions(path, text, position.caret, snapshot, diagnostics, commands)

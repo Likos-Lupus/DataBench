@@ -264,7 +264,7 @@ internal fun WorkbenchViewModel.addToGroup(
         view.setAnalysis(
             snapshot.files[document.path],
             snapshot,
-            intelligence.diagnostics.filter { it.path == document.path },
+            intelligence.diagnostics(document.path),
             intelligence.runtime?.enabledPacks?.workspacePackOrder,
         )
     }

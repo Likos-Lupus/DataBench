@@ -18,6 +18,7 @@ import top.likoslupus.databench.presentation.language.LanguageAnalysisEvents
 import top.likoslupus.databench.presentation.language.LanguageDocumentState
 import top.likoslupus.databench.presentation.plugin.DataBenchPlugin
 import top.likoslupus.databench.presentation.plugin.PluginManager
+import top.likoslupus.databench.presentation.project.ProjectTreeFilter
 import top.likoslupus.databench.presentation.search.SearchEverywhereModel
 import top.likoslupus.databench.presentation.search.SearchMode
 import top.likoslupus.databench.presentation.search.SearchResult
@@ -74,6 +75,7 @@ class WorkbenchViewModel(
     )
 
     internal val tree = ProjectTreeModel()
+    internal val filteredTree = ProjectTreeFilter.Cache()
     internal val treeExpansion = ProjectTreeExpansion(this)
     internal val documents = LinkedHashMap<DocumentId, OpenDocumentState>()
     internal val groups =

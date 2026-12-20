@@ -5,34 +5,43 @@ import top.likoslupus.databench.core.workspace.model.WorkspacePath
 
 object ProjectTreeFilter {
 
+    class Cache {
+
+        private var previous: List<TreeRow>? = null
+        private var needle = ""
+        private var result: List<TreeRow> = emptyList()
+
+        fun filter(rows: List<TreeRow>, query: String): List<TreeRow> {
+            if (rows !== previous || query != needle) {
+                previous = rows
+                needle = query
+                result = ProjectTreeFilter.filter(rows, query)
+            }
+            return result
+        }
+    }
+
     fun filter(rows: List<TreeRow>, query: String): List<TreeRow> {
         val needle = query.trim()
         if (needle.isEmpty())
             return rows
 
-        val matches = rows
-                .filter { row ->
-                    row.path != null && (
-                            row.label.contains(needle, ignoreCase = true) ||
-                                    row.path.toString().contains(needle, ignoreCase = true)
-                            )
-                }
-                .mapNotNull { it.path }
-                .toSet()
-
-        if (matches.isEmpty())
-            return rows.filter { it.path == null }
-
-        val visible = HashSet(matches)
-        matches.forEach { path ->
-            var parent = path.parent()
-            while (parent != null) {
-                visible += parent
-                parent = parent.parent()
+        val result = ArrayList<TreeRow>()
+        var descendantDepth = -1
+        for (i in rows.indices.reversed()) {
+            val row = rows[i]
+            if (row.path == null) {
+                result.add(row)
+            } else if (row.isDirectory && row.depth < descendantDepth ||
+                row.label.contains(needle, ignoreCase = true) ||
+                row.path.toString().contains(needle, ignoreCase = true)
+            ) {
+                result.add(row)
+                descendantDepth = row.depth
             }
         }
-
-        return rows.filter { row -> row.path == null || row.path in visible }
+        result.reverse()
+        return result
     }
 
     fun paths(rows: List<TreeRow>): List<WorkspacePath> =

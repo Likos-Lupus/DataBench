@@ -31,6 +31,21 @@ class ProjectTreeFilterTest {
     }
 
     @Test
+    fun cachedFilterKeepsOnlyAncestorsOfMatchesAndTracksRowsReplacedByRefresh() {
+        val cache = ProjectTreeFilter.Cache()
+        val other = data.child("other")
+        val sibling = other.child("tick.mcfunction")
+        val extended =
+            rows + row(other, "other", 3, true) + row(sibling, "tick.mcfunction", 4, false)
+        assertEquals(2, cache.filter(extended, "tick").count { !it.isDirectory })
+        val refreshed = extended.filter { it.path != file }
+        assertEquals(
+            listOf(null, root, data, other, sibling),
+            cache.filter(refreshed, "tick").map { it.path })
+        assertEquals(listOf(null), cache.filter(refreshed, "missing").map { it.path })
+    }
+
+    @Test
     fun emptyQueryKeepsTree() {
         assertEquals(rows, ProjectTreeFilter.filter(rows, ""))
     }
