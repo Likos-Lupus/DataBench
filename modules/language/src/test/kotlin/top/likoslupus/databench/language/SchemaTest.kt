@@ -19,7 +19,7 @@ import java.util.concurrent.CancellationException
 
 class SchemaRegistryTest {
 
-    private val registry = SchemaRegistry.minecraft262()
+    private val registry = SchemaRegistry.current()
 
     @Test
     fun onlyExplicitlySupportedResourceTypesHaveSchemas() {
@@ -67,7 +67,7 @@ class SchemaRegistryTest {
 class SchemaValidatorTest {
 
     private val analyzer = DocumentAnalyzer()
-    private val registry = SchemaRegistry.minecraft262()
+    private val registry = SchemaRegistry.current()
 
     @Test
     fun validPackMetadataPasses() {
@@ -205,7 +205,7 @@ class SchemaValidatorTest {
             documentVersion = 1,
             workspaceGeneration = 1,
             runtimeGeneration = null,
-            profile = MinecraftVersionProfile.CURRENT_26_1_2,
+            profile = MinecraftVersionProfile.current,
         )
         return ParseRequest(stamp, DataPackFileClassifier().classify(workspacePath), text)
     }
@@ -242,13 +242,23 @@ class ParseCacheTest {
             "data/demo/function/a.mcfunction"
         )!!
         val descriptor = DataPackFileClassifier().classify(path)
-        val cache = ParseCache(maxEntries = 2)
+        val cache = ParseCache(maxEntries = 2, maxRetainedCharacters = 16)
         val analyzer = DocumentAnalyzer(parseCache = cache)
+        val first = request(path, descriptor, "say one", 1)
+        val second = request(path, descriptor, "say two", 2)
+        val third = request(path, descriptor, "say three", 3)
 
-        analyzer.parse(request(path, descriptor, "say one", 1))
-        analyzer.parse(request(path, descriptor, "say two", 2))
-        analyzer.parse(request(path, descriptor, "say three", 3))
+        analyzer.parse(first)
+        analyzer.parse(second)
+        assertNotNull(cache.get(first))
+        analyzer.parse(third)
+        assertNull(cache.get(second))
+        assertNotNull(cache.get(first))
+        assertNotNull(cache.get(third))
+        assertEquals(16, cache.retainedCharacters())
+        repeat(50) { analyzer.parse(request(path, descriptor, "say new", it + 4L)) }
         assertEquals(2, cache.size())
+        assertEquals(14, cache.retainedCharacters())
     }
 
     @Test
@@ -282,7 +292,7 @@ class ParseCacheTest {
                 descriptor,
                 "say hi",
                 version = 1,
-                profile = MinecraftVersionProfile.CURRENT_26_1_2,
+                profile = MinecraftVersionProfile.current,
                 documentId = null,
             )
         )
@@ -294,7 +304,7 @@ class ParseCacheTest {
         descriptor: ResourceFileDescriptor,
         text: String,
         version: Long,
-        profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+        profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
         documentId: DocumentId? = DocumentId("doc"),
     ): ParseRequest {
         val stamp = AnalysisStamp.of(

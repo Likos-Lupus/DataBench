@@ -3,7 +3,6 @@ package top.likoslupus.databench.minecraft.language
 import com.mojang.brigadier.ParseResults
 import com.mojang.brigadier.context.CommandContextBuilder
 import com.mojang.brigadier.tree.ArgumentCommandNode
-import com.mojang.brigadier.tree.CommandNode
 import net.minecraft.client.server.IntegratedServer
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
@@ -13,13 +12,7 @@ import net.minecraft.commands.arguments.ResourceOrTagArgument
 import net.minecraft.commands.arguments.item.FunctionArgument
 import top.likoslupus.databench.application.port.BrigadierCommandAnalysisPort
 import top.likoslupus.databench.core.document.TextRange
-import top.likoslupus.databench.language.mcfunction.CommandArgumentAnalysis
-import top.likoslupus.databench.language.mcfunction.CommandArgumentKind
-import top.likoslupus.databench.language.mcfunction.CommandArgumentRole
-import top.likoslupus.databench.language.mcfunction.CommandBatchAnalysis
-import top.likoslupus.databench.language.mcfunction.CommandBatchAnalysisRequest
-import top.likoslupus.databench.language.mcfunction.CommandLineAnalysis
-import top.likoslupus.databench.language.mcfunction.CommandSourceLine
+import top.likoslupus.databench.language.mcfunction.*
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 
@@ -61,7 +54,10 @@ class MinecraftBrigadierCommandAdapter(
         val source = try {
             Commands.createCompilationContext(server.functionCompilationPermissions)
         } catch (exception: Exception) {
-            return unavailable(request, exception.message ?: "function compilation context is unavailable")
+            return unavailable(
+                request,
+                exception.message ?: "function compilation context is unavailable"
+            )
         }
 
         val results = request.lines.map { line ->
@@ -86,14 +82,8 @@ class MinecraftBrigadierCommandAdapter(
             val parsed: ParseResults<CommandSourceStack> = dispatcher.parse(line.text, source)
             val arguments = ArrayList<CommandArgumentAnalysis>()
             collectArguments(parsed.context, line, arguments)
-            val firstError = parsed.exceptions.entries
-                .minWithOrNull(
-                    compareBy<Map.Entry<CommandNode<CommandSourceStack>, com.mojang.brigadier.exceptions.CommandSyntaxException>>(
-                        { it.value.cursor.coerceAtLeast(0) },
-                        { it.key.name },
-                    )
-                )
-            if (firstError == null) {
+            val error = Commands.getParseException(parsed)
+            if (error == null && parsed.context.lastChild.command != null) {
                 CommandLineAnalysis.Parsed(
                     arguments = arguments,
                     cursor = parsed.reader.cursor.coerceIn(0, line.text.length),
@@ -101,11 +91,11 @@ class MinecraftBrigadierCommandAdapter(
             } else {
                 CommandLineAnalysis.Invalid(
                     arguments = arguments,
-                    cursor = firstError.value.cursor
-                        .takeIf { it >= 0 }
-                        ?.coerceIn(0, line.text.length)
+                    cursor = error?.cursor
+                            ?.takeIf { it >= 0 }
+                            ?.coerceIn(0, line.text.length)
                         ?: parsed.reader.cursor.coerceIn(0, line.text.length),
-                    message = firstError.value.rawMessage.string,
+                    message = error?.rawMessage?.string ?: "Incomplete command",
                 )
             }
         } catch (_: com.mojang.brigadier.exceptions.CommandSyntaxException) {

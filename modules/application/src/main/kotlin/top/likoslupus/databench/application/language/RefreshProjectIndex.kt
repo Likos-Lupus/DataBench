@@ -37,7 +37,7 @@ class ScanProjectFiles(
         return port.listRoot().thenCompose { roots ->
             val packs = roots.filter { it.isDirectory }
             packs.fold(
-                CompletableFuture.completedFuture<List<ProjectFile>>(emptyList())
+                CompletableFuture.completedFuture<List<ProjectFile>>(emptyList()),
             ) { stage, pack ->
                 stage.thenCompose { accumulated ->
                     if (cancellation.isCancellationRequested()) {
@@ -100,7 +100,7 @@ class ScanProjectFiles(
             }
             val directories = entries.filter { it.isDirectory }
             directories.fold(
-                CompletableFuture.completedFuture(files)
+                CompletableFuture.completedFuture(files),
             ) { stage, child ->
                 stage.thenCompose { accumulated ->
                     walk(
@@ -161,7 +161,7 @@ class RefreshProjectIndex(
     private val coordinator: LanguageAnalysisCoordinator,
     private val index: ProjectIndex,
     private val classifier: DataPackFileClassifier = DataPackFileClassifier(),
-    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
     private val runtimeGeneration: () -> Long? = { null },
     private val cancellation: CancellationToken = CancellationToken.NONE,
 ) {
@@ -174,7 +174,7 @@ class RefreshProjectIndex(
         return scanner.invoke(cancellation).thenCompose { scan ->
             val accumulator = Accumulator()
             scan.files.fold(
-                CompletableFuture.completedFuture(Unit)
+                CompletableFuture.completedFuture(Unit),
             ) { stage, file ->
                 stage.thenCompose {
                     if (cancellation.isCancellationRequested()) {
@@ -194,7 +194,7 @@ class RefreshProjectIndex(
                 } else if (accumulator.stale || index.snapshot().workspaceGeneration != generation) {
                     index.invalidateWorkspace(index.snapshot().workspaceGeneration)
                     ProjectIndexRefreshResult.Rejected(
-                        "workspace generation changed while indexing"
+                        "workspace generation changed while indexing",
                     )
                 } else {
                     val status = when {
@@ -229,7 +229,7 @@ class RefreshProjectIndex(
         }.exceptionally { error ->
             index.setStatus(IndexStatus.FAILED)
             ProjectIndexRefreshResult.Rejected(
-                error.message ?: "project index refresh failed"
+                error.message ?: "project index refresh failed",
             )
         }
     }

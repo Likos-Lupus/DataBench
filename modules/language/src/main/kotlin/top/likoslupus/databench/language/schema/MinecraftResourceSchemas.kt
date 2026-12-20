@@ -4,27 +4,9 @@ import top.likoslupus.databench.core.workspace.MinecraftVersionProfile
 import top.likoslupus.databench.language.document.ResourceKind
 import top.likoslupus.databench.language.semantic.SymbolKind
 
-/**
- * The initial, deliberately small Minecraft 26.1.2 schema allowlist.
- *
- * These definitions are authored for DataBench from the 26.1.2 data-pack format and the Codec field
- * names present in the mapped game jar. No third-party schema dump is copied. Deep serializer
- * payloads are intentionally open objects until a verified definition exists, so an unsupported
- * field is never falsely reported as semantically valid or invalid.
- */
 object MinecraftResourceSchemas {
 
-    private const val VERSION = "26.1.2"
-
-    private val AUTHORED = SchemaProvenance(
-        source = "DataBench (authored from the Minecraft 26.1.2 data-pack format)",
-        version = VERSION,
-        license = "Apache-2.0",
-        notes = "Field names and resource directories verified against the mapped 26.1.2 jar. " +
-                "No third-party schema data copied.",
-    )
-
-    private fun packFormat(): SchemaNode =
+    private fun packFormat(profile: MinecraftVersionProfile): SchemaNode =
         UnionSchema(
             alternatives = listOf(
                 ArraySchema(
@@ -36,29 +18,32 @@ object MinecraftResourceSchemas {
             ),
             documentation = SchemaDocumentation(
                 summary = "A pack format, either a number or a [major, minor] pair.",
-                examples = listOf("[101, 1]"),
+                examples = listOf(
+                    "[${profile.dataPackFormat.major}, ${profile.dataPackFormat.minor}]"
+                ),
             ),
         )
 
-    private fun packMetadata(): SchemaNode =
+    private fun packMetadata(profile: MinecraftVersionProfile): SchemaNode =
         ObjectSchema(
             properties = mapOf(
                 "pack" to ObjectSchema(
                     properties = mapOf(
                         "description" to UnionSchema(
                             alternatives = listOf(
-                                StringSchema(minLength = 1),
+                                StringSchema(),
+                                ArraySchema(minItems = 1),
                                 ObjectSchema(allowUnknownProperties = true),
                             ),
                             documentation = SchemaDocumentation(
                                 summary = "Pack description text or text component.",
                             ),
                         ),
-                        "min_format" to packFormat(),
-                        "max_format" to packFormat(),
+                        "min_format" to packFormat(profile),
+                        "max_format" to packFormat(profile),
                         "supported_formats" to UnionSchema(
                             alternatives = listOf(
-                                ArraySchema(items = packFormat()),
+                                ArraySchema(items = packFormat(profile)),
                                 ObjectSchema(allowUnknownProperties = true),
                             ),
                             documentation = SchemaDocumentation(
@@ -76,14 +61,18 @@ object MinecraftResourceSchemas {
                 ),
             ),
             required = setOf("pack"),
-            allowUnknownProperties = false,
+            allowUnknownProperties = true,
             documentation = SchemaDocumentation(
                 summary = "A pack.mcmeta document.",
-                examples = listOf(
-                    """{"pack":{"description":"Example","min_format":[101,1],"max_format":[101,1]}}"""
-                ),
+                examples = listOf(packExample(profile)),
             ),
         )
+
+    private fun packExample(profile: MinecraftVersionProfile): String {
+        val format = profile.dataPackFormat
+        val version = "[${format.major},${format.minor}]"
+        return """{"pack":{"description":"Example","min_format":$version,"max_format":$version}}"""
+    }
 
     private fun functionTag(): SchemaNode =
         ObjectSchema(
@@ -244,52 +233,64 @@ object MinecraftResourceSchemas {
             ),
         )
 
-    private val DEFAULT_REGISTRY: SchemaRegistry by lazy { buildRegistry() }
+    private val registries by lazy {
+        MinecraftVersionProfile.supported.associateWith(::buildRegistry)
+    }
 
-    fun registry(): SchemaRegistry = DEFAULT_REGISTRY
+    fun registry(
+        profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
+    ): SchemaRegistry =
+        registries.getValue(profile)
 
-    private fun buildRegistry(): SchemaRegistry {
+    private fun buildRegistry(profile: MinecraftVersionProfile): SchemaRegistry {
+        val authored = SchemaProvenance(
+            source = "DataBench (authored from the Minecraft ${profile.minecraftVersion} " +
+                    "data-pack format)",
+            version = profile.minecraftVersion,
+            license = "Apache-2.0",
+            notes = "Shared top-level fields only. Unknown serializer payloads remain open.",
+        )
         val definitions = listOf(
             SchemaDefinition(
                 id = SchemaId("databench:pack_mcmeta"),
-                schema = packMetadata(),
-                provenance = AUTHORED,
+                schema = packMetadata(profile),
+                provenance = authored,
                 resourceKind = ResourceKind.PACK_METADATA,
             ),
             SchemaDefinition(
                 id = SchemaId("databench:function_tag"),
                 schema = functionTag(),
-                provenance = AUTHORED,
+                provenance = authored,
                 resourceKind = ResourceKind.FUNCTION,
             ),
             SchemaDefinition(
                 id = SchemaId("databench:advancement"),
                 schema = advancement(),
-                provenance = AUTHORED,
+                provenance = authored,
                 resourceKind = ResourceKind.ADVANCEMENT,
             ),
             SchemaDefinition(
                 id = SchemaId("databench:recipe"),
                 schema = recipe(),
-                provenance = AUTHORED,
+                provenance = authored,
                 resourceKind = ResourceKind.RECIPE,
             ),
             SchemaDefinition(
                 id = SchemaId("databench:loot_table"),
                 schema = lootTable(),
-                provenance = AUTHORED,
+                provenance = authored,
                 resourceKind = ResourceKind.LOOT_TABLE,
             ),
             SchemaDefinition(
                 id = SchemaId("databench:predicate"),
                 schema = predicate(),
-                provenance = AUTHORED,
+                provenance = authored,
                 resourceKind = ResourceKind.PREDICATE,
             ),
             SchemaDefinition(
                 id = SchemaId("databench:item_modifier"),
                 schema = itemModifier(),
-                provenance = AUTHORED,
+                provenance = authored,
                 resourceKind = ResourceKind.ITEM_MODIFIER,
             ),
         )
@@ -310,7 +311,7 @@ object MinecraftResourceSchemas {
                     SchemaId("databench:item_modifier"),
         )
         return SchemaRegistry.of(
-            profile = MinecraftVersionProfile.CURRENT_26_1_2,
+            profile = profile,
             definitions = definitions,
             resources = resources,
         )

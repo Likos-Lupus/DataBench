@@ -45,7 +45,13 @@ class SchemaRegistry private constructor(
             return SchemaRegistry(profile, byId, resources.toMap())
         }
 
+        fun forProfile(profile: MinecraftVersionProfile): SchemaRegistry =
+            MinecraftResourceSchemas.registry(profile)
+
         fun minecraft262(): SchemaRegistry =
+            forProfile(MinecraftVersionProfile.CURRENT_26_2)
+
+        fun current(): SchemaRegistry =
             MinecraftResourceSchemas.registry()
 
     }

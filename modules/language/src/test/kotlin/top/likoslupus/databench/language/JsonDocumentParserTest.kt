@@ -141,7 +141,13 @@ class JsonDocumentParserTest {
             "data/demo/advancement/deep.json",
         )!!
         val stamp = AnalysisStamp.of(
-            text, path, null, 1, 1, null, MinecraftVersionProfile.CURRENT_26_1_2,
+            text,
+            path,
+            null,
+            1,
+            1,
+            null,
+            MinecraftVersionProfile.current,
         )
         val result = parser.parse(
             ParseRequest(stamp, DataPackFileClassifier().classify(path), text)
@@ -207,7 +213,13 @@ class JsonDocumentParserTest {
             "data/demo/advancement/test.json",
         )!!
         val stamp = AnalysisStamp.of(
-            text, path, null, 1, 1, null, MinecraftVersionProfile.CURRENT_26_1_2,
+            text,
+            path,
+            null,
+            1,
+            1,
+            null,
+            MinecraftVersionProfile.current,
         )
         val descriptor = DataPackFileClassifier().classify(path)
         val result = JsonDocumentParser().parse(ParseRequest(stamp, descriptor, text))

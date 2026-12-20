@@ -18,10 +18,20 @@ data class EditorSettings(
     val highlightCurrentLine: Boolean = true,
     val whitespace: WhitespaceDisplay = WhitespaceDisplay.NONE,
     val autoPair: Boolean = true,
+    val softWrap: Boolean = false,
+    val fontSize: Int = 9,
+    val completionDelay: Int = 250,
+    val showInlayHints: Boolean = true,
+    val showMacroHints: Boolean = true,
+    val showCodeVision: Boolean = true,
 ) {
 
     fun normalized(): EditorSettings =
-        copy(tabWidth = tabWidth.coerceIn(1, 8))
+        copy(
+            tabWidth = tabWidth.coerceIn(1, 8),
+            fontSize = fontSize.coerceIn(7, 18),
+            completionDelay = completionDelay.coerceIn(0, 2000),
+        )
 
     fun toEditorOptions(): EditorOptions =
         EditorOptions(

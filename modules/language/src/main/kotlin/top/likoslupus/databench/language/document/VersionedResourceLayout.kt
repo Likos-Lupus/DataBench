@@ -55,7 +55,8 @@ data class ResourceFileDescriptor(
  * Directory names for one Minecraft version.
  *
  * These are deliberately data, not string comparisons scattered through parsers. Minecraft 26.1.2
- * uses singular resource directories (`function`, `advancement`, `recipe`, ...), matching the
+ * and 26.2
+ * use singular resource directories (`function`, `advancement`, `recipe`, ...), matching the
  * registry key names. Legacy plural directories are not accepted for this profile.
  */
 class VersionedResourceLayout private constructor(
@@ -102,9 +103,16 @@ class VersionedResourceLayout private constructor(
             tagFolders = TAG_FOLDERS,
         )
 
+        val MINECRAFT_26_2 = VersionedResourceLayout(
+            profile = MinecraftVersionProfile.CURRENT_26_2,
+            resourceFolders = RESOURCE_FOLDERS,
+            tagFolders = TAG_FOLDERS,
+        )
+
         fun forProfile(profile: MinecraftVersionProfile): VersionedResourceLayout? =
             when (profile) {
                 MinecraftVersionProfile.CURRENT_26_1_2 -> MINECRAFT_26_1_2
+                MinecraftVersionProfile.CURRENT_26_2 -> MINECRAFT_26_2
                 else -> null
             }
 

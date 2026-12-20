@@ -1,13 +1,19 @@
 package top.likoslupus.databench.language.analysis
 
+import top.likoslupus.databench.core.document.LineIndex
+import top.likoslupus.databench.core.document.TextRange
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
 import top.likoslupus.databench.language.api.*
+import top.likoslupus.databench.language.diagnostics.SourceInspections
 import top.likoslupus.databench.language.document.DataPackFileClassifier
 import top.likoslupus.databench.language.document.ResourceFileDescriptor
+import top.likoslupus.databench.language.document.ResourceKind
 import top.likoslupus.databench.language.index.FileAnalysisStatus
 import top.likoslupus.databench.language.index.FileIndexEntry
+import top.likoslupus.databench.language.index.RegistryUse
 import top.likoslupus.databench.language.json.JsonSyntaxTree
 import top.likoslupus.databench.language.mcfunction.CommandLineAnalysis
+import top.likoslupus.databench.language.mcfunction.MacroSegment
 import top.likoslupus.databench.language.mcfunction.McFunctionFileSyntax
 import top.likoslupus.databench.language.schema.SchemaDefinition
 import top.likoslupus.databench.language.schema.SchemaRegistry
@@ -79,9 +85,10 @@ class DocumentAnalysis private constructor(
 class DocumentAnalyzer(
     private val classifier: DataPackFileClassifier = DataPackFileClassifier(),
     private val parsers: ParserRegistry = ParserRegistry.standard(),
-    private val schemaRegistry: SchemaRegistry = SchemaRegistry.minecraft262(),
+    private val schemaRegistry: SchemaRegistry = SchemaRegistry.forProfile(classifier.profile),
     private val schemaValidator: SchemaValidator = SchemaValidator(),
     private val parseCache: ParseCache? = null,
+    private val inferCommandReferences: Boolean = false,
 ) {
 
     fun analyze(
@@ -96,12 +103,18 @@ class DocumentAnalyzer(
         var references: List<SymbolReference> = emptyList()
         var semanticIssues: List<ParseIssue> = emptyList()
         var schemaDefinition: SchemaDefinition?
+        var referencesComplete = false
+        var optionalReferences: Set<TextRange> = emptySet()
+        var registryUses: List<RegistryUse> = emptyList()
+        var macroParameters: List<MacroSegment.Placeholder> = emptyList()
 
         if (parse is ParseResult.Parsed) {
             when (val document = parse.document) {
                 is ParsedDocument.Json -> {
                     schemaDefinition = schemaRegistry.definitionFor(descriptor)
                     if (schemaDefinition != null) {
+                        registryUses =
+                            SourceInspections.registryUses(document.tree, schemaDefinition.schema)
                         schemaViolations = schemaValidator.validate(
                             definition = schemaDefinition,
                             tree = document.tree,
@@ -119,6 +132,15 @@ class DocumentAnalyzer(
                     declarations = semantic.declarations
                     references = semantic.references
                     semanticIssues = semantic.issues
+                    referencesComplete = true
+                    if (descriptor.kind == ResourceKind.PACK_METADATA) {
+                        semanticIssues += SourceInspections.packIssues(
+                            document.tree,
+                            request.stamp.profile.dataPackFormat
+                        )
+                    } else if (descriptor.isTag) {
+                        optionalReferences = SourceInspections.optionalTags(document.tree)
+                    }
                 }
 
                 is ParsedDocument.McFunction -> {
@@ -127,10 +149,24 @@ class DocumentAnalyzer(
                         descriptor = descriptor,
                         syntax = document.syntax,
                         analyses = commandAnalyses,
+                        inferCommandReferences = inferCommandReferences,
                     )
                     declarations = semantic.declarations
                     references = semantic.references
-                    semanticIssues = semantic.issues
+                    val commands = document.syntax.commandLines
+                    macroParameters = commands.flatMap { it.macro?.placeholders.orEmpty() }.filter {
+                        it.valid
+                    }
+                    registryUses = commands.flatMap { line ->
+                        SourceInspections.registryUses(line, commandAnalyses[line.lineNumber])
+                    }
+                    referencesComplete = commands.all {
+                        it.isStaticallyAnalyzable &&
+                                commandAnalyses[it.lineNumber] is CommandLineAnalysis.Parsed
+                    }
+                    semanticIssues = semantic.issues + commands.mapNotNull { line ->
+                        SourceInspections.commandIssue(line, commandAnalyses[line.lineNumber])
+                    }
                 }
 
                 ParsedDocument.PlainText -> Unit
@@ -156,6 +192,12 @@ class DocumentAnalyzer(
                 declarations = declarations,
                 references = references,
                 issues = issues,
+                schemaViolations = schemaViolations,
+                referencesComplete = referencesComplete && status == FileAnalysisStatus.PARSED,
+                optionalReferences = optionalReferences,
+                registryUses = registryUses,
+                macroParameters = macroParameters,
+                lines = LineIndex.of(request.text),
                 status = status,
             )
         }

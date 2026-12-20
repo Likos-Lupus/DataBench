@@ -121,7 +121,9 @@ object StructureAnalyzer {
                 safe == token.range.end && token.kind != TokenKind.COMMENT -> {
                     val last = token.range.end - 1
                     token.kind == TokenKind.ESCAPE_SEQUENCE
-                            || (last >= 0 && text[last] != '"')
+                            || (last >= 0 &&
+                            text[last] != '"' &&
+                            (languageId != LanguageId.MCFUNCTION || text[last] != '\''))
                 }
 
                 safe == token.range.end && token.kind == TokenKind.COMMENT -> true

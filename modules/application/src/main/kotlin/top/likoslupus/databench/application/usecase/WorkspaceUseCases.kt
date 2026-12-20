@@ -232,7 +232,7 @@ class SaveAllDocuments(
 
 class CreateFile(
     private val port: WorkspacePort,
-    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
 ) {
 
     fun invoke(
@@ -275,7 +275,7 @@ class CreateFile(
 
 class CreateDataPack(
     private val port: WorkspacePort,
-    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
 ) {
 
     fun invoke(

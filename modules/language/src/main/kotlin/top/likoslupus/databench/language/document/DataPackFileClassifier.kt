@@ -10,7 +10,9 @@ import top.likoslupus.databench.language.api.LanguageId
  * resource kind. The classifier is the only place that knows resource directory names.
  */
 class DataPackFileClassifier(
-    private val layout: VersionedResourceLayout = VersionedResourceLayout.MINECRAFT_26_1_2,
+    private val layout: VersionedResourceLayout = requireNotNull(
+        VersionedResourceLayout.forProfile(MinecraftVersionProfile.current)
+    ),
 ) {
 
     val profile: MinecraftVersionProfile

@@ -15,6 +15,45 @@ class McFunctionLexerTest {
     private val lexer = McFunctionLexer()
 
     @Test
+    fun nestedCommandsSelectorsCoordinatesAndSnbtHaveSeparateTokens() {
+        val line =
+            "execute as @e[type=minecraft:pig,distance=2..4] positioned ~1 ^ ^-0.5 run function #demo:foo {item:'a,b',ok:true,n:3L}"
+        val tokens = lexer.tokenize(line, 0)
+        assertWellFormed(tokens, 0, line.length)
+        assertToken(line, tokens, "function", TokenKind.COMMAND)
+        assertToken(line, tokens, "run", TokenKind.KEYWORD)
+        assertToken(line, tokens, "type", TokenKind.PROPERTY_NAME)
+        assertToken(line, tokens, "minecraft:pig", TokenKind.RESOURCE_LOCATION)
+        assertToken(line, tokens, "..", TokenKind.OPERATOR)
+        assertToken(line, tokens, "~", TokenKind.COORDINATE)
+        assertToken(line, tokens, "-0.5", TokenKind.NUMBER)
+        assertToken(line, tokens, "#demo:foo", TokenKind.TAG)
+        assertToken(line, tokens, "item", TokenKind.PROPERTY_NAME)
+        assertToken(line, tokens, "'a,b'", TokenKind.STRING)
+        assertToken(line, tokens, "true", TokenKind.BOOLEAN)
+        assertToken(line, tokens, "3L", TokenKind.NUMBER)
+        assertEquals(1, lexer.tokenize("say run function foo", 0).count {
+            it.kind == TokenKind.COMMAND
+        })
+    }
+
+    @Test
+    fun macroTokensInStringAndResourceFragmentsRespectLineMarkerAndUtf16Offsets() {
+        val line = "  \$tellraw @s {text:'😀 $(name)',color:$(color)}"
+        val tokens = lexer.tokenize(line, 25)
+        assertWellFormed(tokens, 25, line.length)
+        assertEquals(
+            listOf("$(name)", "$(color)"),
+            tokens.filter { it.kind == TokenKind.MACRO_PARAMETER }
+                    .map { line.substring(it.range.start - 25, it.range.end - 25) },
+        )
+        assertFalse(lexer.tokenize("say $(name)", 0).any { it.kind == TokenKind.MACRO_PARAMETER })
+        assertTrue(lexer.tokenize("\$say $(na", 0).any {
+            it.kind == TokenKind.INVALID_OR_INCOMPLETE
+        })
+    }
+
+    @Test
     fun emptyAndWhitespaceLinesProduceNoSpans() {
         assertTrue(lexer.tokenize("", 0).isEmpty())
         assertTrue(lexer.tokenize("   ", 0).isEmpty())

@@ -3,22 +3,43 @@ package top.likoslupus.databench.application.workspace
 import top.likoslupus.databench.core.workspace.MinecraftVersionProfile
 import top.likoslupus.databench.core.workspace.WorkspacePathRules
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
+import top.likoslupus.databench.language.document.DataPackFileClassifier
+import top.likoslupus.databench.language.document.ResourceKind
 
 object NewFileTemplates {
 
     fun contentFor(
         path: WorkspacePath,
-        profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+        profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
     ): String =
         when (WorkspacePathRules.extension(path.fileName ?: "")) {
             "mcfunction" -> ""
-            "json" -> "{}\n"
+            "json" -> jsonResource(path)
             "mcmeta" -> packMcmeta(profile)
             else -> ""
         }
 
+    private fun jsonResource(path: WorkspacePath): String {
+        val descriptor = DataPackFileClassifier().classify(path)
+        if (descriptor.isTag) return "{\"values\": []}\n"
+
+        val content = when (descriptor.kind) {
+            ResourceKind.ADVANCEMENT ->
+                """{"criteria": {"trigger": {"trigger": "minecraft:impossible"}}}"""
+
+            ResourceKind.RECIPE ->
+                """{"type": "minecraft:crafting_shapeless", "ingredients": ["minecraft:stone"],""" +
+                        """ "result": {"id": "minecraft:stone_button"}}"""
+
+            ResourceKind.LOOT_TABLE -> """{"type": "minecraft:generic", "pools": []}"""
+            ResourceKind.PREDICATE, ResourceKind.ITEM_MODIFIER -> "[]"
+            else -> "{}"
+        }
+        return content + "\n"
+    }
+
     fun packMcmeta(
-        profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+        profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
         description: String = "DataBench",
     ): String {
         val format = profile.dataPackFormat

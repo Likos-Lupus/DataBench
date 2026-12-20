@@ -38,3 +38,37 @@ tasks.withType<JavaCompile>().configureEach {
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
 }
+
+tasks.register<Test>("test262") {
+    group = "verification"
+    description = "Runs the complete language suite with the Minecraft 26.2 profile."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = files("src/26.2/resources") + sourceSets["test"].runtimeClasspath
+    systemProperty("databench.expectedVersion", libs.versions.minecraft262.get())
+}
+
+tasks.named<Test>("test") {
+    systemProperty("databench.expectedVersion", libs.versions.minecraft.get())
+}
+
+val benchmark by sourceSets.creating {
+    compileClasspath += sourceSets["main"].output + sourceSets["main"].compileClasspath
+    runtimeClasspath += sourceSets["main"].runtimeClasspath
+}
+
+tasks.register<JavaExec>("benchmarkLanguage") {
+    group = "verification"
+    description = "Profiles large document analysis and project indexing on a standalone JVM."
+    val version =
+        providers.gradleProperty("benchmarkMinecraftVersion").orElse(libs.versions.minecraft).get()
+    require(version in listOf(libs.versions.minecraft.get(), libs.versions.minecraft262.get()))
+    classpath = files("src/$version/resources") + benchmark.runtimeClasspath
+    mainClass.set("top.likoslupus.databench.language.LanguageBenchmarkKt")
+    minHeapSize = "128m"
+    maxHeapSize = "512m"
+    val recording = layout.buildDirectory.file("language-$version.jfr").get().asFile
+    jvmArgs(
+        "-Djava.awt.headless=true",
+        "-XX:StartFlightRecording=settings=profile,filename=$recording"
+    )
+}

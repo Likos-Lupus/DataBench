@@ -7,6 +7,7 @@ import top.likoslupus.databench.core.document.TextRange
 import top.likoslupus.databench.core.workspace.MinecraftVersionProfile
 import top.likoslupus.databench.core.workspace.model.PackId
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
+import top.likoslupus.databench.language.analysis.DocumentAnalyzer
 import top.likoslupus.databench.language.api.AnalysisStamp
 import top.likoslupus.databench.language.api.ParseRequest
 import top.likoslupus.databench.language.api.ParseResult
@@ -103,7 +104,13 @@ class McFunctionFileParserTest {
             "data/demo/function/main.mcfunction",
         )!!
         val stamp = AnalysisStamp.of(
-            text, path, null, 1, 1, null, MinecraftVersionProfile.CURRENT_26_1_2,
+            text,
+            path,
+            null,
+            1,
+            1,
+            null,
+            MinecraftVersionProfile.current,
         )
         val result = McFunctionFileParser().parse(
             ParseRequest(stamp, DataPackFileClassifier().classify(path), text)
@@ -124,6 +131,48 @@ class McFunctionFileParserTest {
 }
 
 class McFunctionSemanticExtractorTest {
+
+    @Test
+    fun offlineReferencesRespectCommandBoundariesAndNeverMarkCommandsFullyAnalyzed() {
+        val text = listOf(
+            "  function demo:direct {message:'function demo:fake'}",
+            "schedule function #demo:later 1t",
+            "execute as @e[name=\"run function demo:fake\"] if function demo:test run return run function demo:ok",
+            "scoreboard objectives add score dummy",
+            "scoreboard players set @s score 1",
+            "say function demo:fake",
+            "execute run say run function demo:fake",
+            "# function demo:fake",
+            "\$function demo:dynamic_$(name)",
+            "say continued \\",
+            "function demo:fake",
+        ).joinToString("\r\n")
+        val request =
+            ParseRequest(stamp(text, path()), DataPackFileClassifier().classify(path()), text)
+        val offline = DocumentAnalyzer(inferCommandReferences = true).analyze(request)
+        val targets = listOf("demo:direct", "#demo:later", "demo:test", "demo:ok", "score")
+        assertEquals(targets, offline.references.map {
+            text.substring(it.range.start, it.range.end)
+        })
+        assertTrue(offline.references[1].isTag)
+        assertEquals(SymbolKind.SCOREBOARD_OBJECTIVE, offline.declarations.last().kind)
+        assertFalse(offline.fileEntry!!.referencesComplete)
+        assertTrue(DocumentAnalyzer().analyze(request).references.isEmpty())
+    }
+
+    @Test
+    fun inferredCallsStayPartialAndDoNotOverrideDispatcherResults() {
+        val text = "function demo:foo"
+        val request =
+            ParseRequest(stamp(text, path()), DataPackFileClassifier().classify(path()), text)
+        val analyzer = DocumentAnalyzer(inferCommandReferences = true)
+        val inferred = analyzer.analyze(request)
+        assertEquals("demo:foo", inferred.references.single().targetText)
+        assertFalse(inferred.fileEntry!!.referencesComplete)
+        val dispatched = analyzer.analyze(request, mapOf(0 to parsed()))
+        assertTrue(dispatched.references.isEmpty())
+        assertTrue(dispatched.fileEntry!!.referencesComplete)
+    }
 
     @Test
     fun functionCallsAndTagsMapBackToAbsoluteRanges() {
@@ -276,7 +325,7 @@ class McFunctionSemanticExtractorTest {
             documentVersion = 3,
             workspaceGeneration = 4,
             runtimeGeneration = 5,
-            profile = MinecraftVersionProfile.CURRENT_26_1_2,
+            profile = MinecraftVersionProfile.current,
         )
 
     private fun parse(text: String, stamp: AnalysisStamp): McFunctionFileSyntax {

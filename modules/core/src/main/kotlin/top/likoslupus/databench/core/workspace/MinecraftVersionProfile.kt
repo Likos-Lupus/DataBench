@@ -29,6 +29,29 @@ data class MinecraftVersionProfile(
             resourcePackFormat = PackFormat(major = 84),
         )
 
+        val CURRENT_26_2 = MinecraftVersionProfile(
+            minecraftVersion = "26.2",
+            dataPackFormat = PackFormat(major = 107, minor = 1),
+            resourcePackFormat = PackFormat(major = 88),
+        )
+
+        val supported = listOf(CURRENT_26_1_2, CURRENT_26_2)
+
+        fun forVersion(version: String): MinecraftVersionProfile? =
+            supported.firstOrNull { it.minecraftVersion == version }
+
+        val current: MinecraftVersionProfile by lazy {
+            val version = MinecraftVersionProfile::class.java
+                    .getResourceAsStream("/databench-minecraft.txt")
+                    ?.bufferedReader()
+                    ?.use { it.readText().trim() }
+                ?: return@lazy CURRENT_26_1_2
+
+            requireNotNull(forVersion(version)) {
+                "Unsupported Minecraft profile: $version"
+            }
+        }
+
     }
 
 }

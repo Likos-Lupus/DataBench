@@ -69,8 +69,8 @@ consumers.
 `./gradlew test` (343 tests), `./gradlew checkArchitecture`, both Loader builds and
 `./gradlew build` pass. Pure-JVM tests cover parser recovery and ranges, schema allowlisting,
 resource identifiers, index invalidation and pack precedence, runtime snapshot immutability and
-orchestration stale checks. Integrated-world checks remain outstanding and are recorded in
-`PLAN.md`.
+orchestration stale checks. The [acceptance record](../audit/ACCEPTANCE.md) covers subsequent
+integrated-world checks.
 
 ## Related
 

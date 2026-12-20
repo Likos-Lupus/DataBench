@@ -2,27 +2,22 @@ package top.likoslupus.databench.minecraft.language
 
 import net.minecraft.client.server.IntegratedServer
 import net.minecraft.core.Registry
-import net.minecraft.core.registries.Registries
-import top.likoslupus.databench.core.workspace.MinecraftVersionProfile
-import top.likoslupus.databench.language.runtime.CommandTreeSnapshot
-import top.likoslupus.databench.language.runtime.EnabledPackSnapshot
-import top.likoslupus.databench.language.runtime.RegistrySnapshot
-import top.likoslupus.databench.language.runtime.RuntimeLanguageSnapshot
-import top.likoslupus.databench.language.runtime.RuntimePackSnapshot
 import top.likoslupus.databench.application.port.RuntimeLanguageDataPort
+import top.likoslupus.databench.core.workspace.MinecraftVersionProfile
+import top.likoslupus.databench.language.runtime.*
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Captures the declared runtime-data allowlist on the integrated server thread.
+ * Captures registry data and function-visible commands on the integrated server thread.
  *
  * The published snapshot contains strings and value objects only. No registry, dispatcher, server
  * or Codec instance escapes this adapter.
  */
 class MinecraftRuntimeLanguageDataProvider(
     private val server: IntegratedServer,
-    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
 ) : RuntimeLanguageDataPort {
 
     private val generations = AtomicLong(0)
@@ -37,10 +32,16 @@ class MinecraftRuntimeLanguageDataProvider(
                 IllegalStateException("integrated server is not available for runtime data capture")
             )
         }
+        val generation = generations.incrementAndGet()
         return try {
             server.submit<RuntimeLanguageSnapshot> {
-                val snapshot = captureOnServerThread()
-                latest = snapshot
+                val snapshot = captureOnServerThread(generation)
+                synchronized(this) {
+                    check(!closed.get() && generation == generations.get()) {
+                        "Runtime snapshot was invalidated"
+                    }
+                    latest = snapshot
+                }
                 snapshot
             }
         } catch (exception: Exception) {
@@ -51,33 +52,23 @@ class MinecraftRuntimeLanguageDataProvider(
     override fun current(): RuntimeLanguageSnapshot? =
         latest
 
+    @Synchronized
     override fun invalidate() {
+        generations.incrementAndGet()
         latest = null
     }
 
     fun close() {
         closed.set(true)
-        latest = null
+        invalidate()
     }
 
-    private fun captureOnServerThread(): RuntimeLanguageSnapshot {
-        val generation = generations.incrementAndGet()
+    private fun captureOnServerThread(generation: Long): RuntimeLanguageSnapshot {
         val registries = LinkedHashMap<String, RegistrySnapshot>()
         val registryAccess = server.registryAccess()
-        captureInto(registries, "minecraft:item") {
-            snapshotOf("minecraft:item", registryAccess.lookupOrThrow(Registries.ITEM))
-        }
-        captureInto(registries, "minecraft:block") {
-            snapshotOf("minecraft:block", registryAccess.lookupOrThrow(Registries.BLOCK))
-        }
-        captureInto(registries, "minecraft:entity_type") {
-            snapshotOf("minecraft:entity_type", registryAccess.lookupOrThrow(Registries.ENTITY_TYPE))
-        }
-        captureInto(registries, "minecraft:enchantment") {
-            snapshotOf(
-                "minecraft:enchantment",
-                registryAccess.lookupOrThrow(Registries.ENCHANTMENT),
-            )
+        registryAccess.registries().forEach { entry ->
+            val id = entry.key().identifier().toString()
+            captureInto(registries, id) { snapshotOf(id, entry.value()) }
         }
 
         val packs = server.packRepository.selectedPacks.mapIndexed { index, pack ->
@@ -90,10 +81,14 @@ class MinecraftRuntimeLanguageDataProvider(
         }
         val dispatcher = server.commands.dispatcher
         val root = dispatcher.root
+        val source =
+            server.createCommandSourceStack().withPermission(server.functionCompilationPermissions)
+        val usage = dispatcher.getSmartUsage(root, source)
         val commandTree = CommandTreeSnapshot.of(
-            rootCommands = root.children.map { it.name },
-            commandCount = root.children.sumOf { countNodes(it) },
+            rootCommands = usage.keys.map { it.name },
+            commandCount = usage.keys.sumOf { countNodes(it) },
             captured = true,
+            usage = usage.mapKeys { it.key.name },
         )
 
         return RuntimeLanguageSnapshot.of(
@@ -126,15 +121,15 @@ class MinecraftRuntimeLanguageDataProvider(
     ): RegistrySnapshot {
         val entries = registry.keySet().map { it.toString() }.toSet()
         val tags = registry.getTags()
-            .toList()
-            .associate { tag ->
-                val tagId = tag.key().location().toString()
-                val values = tag.stream()
-                    .toList()
-                    .mapNotNull { holder -> registry.getKey(holder.value())?.toString() }
-                    .toSet()
-                tagId to values
-            }
+                .toList()
+                .associate { tag ->
+                    val tagId = tag.key().location().toString()
+                    val values = tag.stream()
+                            .toList()
+                            .mapNotNull { holder -> registry.getKey(holder.value())?.toString() }
+                            .toSet()
+                    tagId to values
+                }
         return RegistrySnapshot.of(id, entries, tags)
     }
 
@@ -146,7 +141,7 @@ class MinecraftRuntimeLanguageDataProvider(
             runtimeId.startsWith("file/") -> runtimeId.substringAfter("file/")
             else -> return null
         }
-        return name.removeSuffix(".zip")
+        return name
     }
 
 }

@@ -157,10 +157,9 @@ class McFunctionFileParser(
                     segments += MacroSegment.Literal(TextRange(literalStart, index))
                 }
                 val placeholderStart = index
-                val close = text.indexOf(')', index + 2).let {
-                    if (it < 0 || it > contentEnd) -1 else it
-                }
-                if (close < 0) {
+                var close = index + 2
+                while (close < contentEnd && text[close] != ')') close++
+                if (close == contentEnd) {
                     val name = text.substring(index + 2, contentEnd)
                     segments += MacroSegment.Placeholder(
                         range = TextRange(placeholderStart, contentEnd),
@@ -184,10 +183,18 @@ class McFunctionFileParser(
                         name = name,
                         closed = true,
                     )
-                    if (name.isEmpty()) {
+                    if (!isMacroParameterName(name)) {
                         issues += ParseIssue(
-                            code = "mcfunction.macro.empty-name",
-                            message = "Macro placeholder has an empty name.",
+                            code = if (name.isEmpty()) {
+                                "mcfunction.macro.empty-name"
+                            } else {
+                                "mcfunction.macro.invalid-name"
+                            },
+                            message = if (name.isEmpty()) {
+                                "Macro placeholder has an empty name."
+                            } else {
+                                "Macro parameters can only contain letters, digits and underscores."
+                            },
                             range = TextRange(placeholderStart, close + 1),
                             severity = IssueSeverity.ERROR,
                             category = IssueCategory.SYNTAX,

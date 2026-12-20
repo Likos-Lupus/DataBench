@@ -14,19 +14,13 @@ class ProjectIndex(
         status = IndexStatus.IDLE,
     )
 
-    @Synchronized
     fun snapshot(): IndexSnapshot =
         current
 
     @Synchronized
     fun setStatus(status: IndexStatus): IndexSnapshot {
         if (current.status == status) return current
-        current = IndexSnapshot.of(
-            revision = current.revision + 1,
-            workspaceGeneration = current.workspaceGeneration,
-            files = current.files,
-            status = status,
-        )
+        current = current.withStatus(status)
         return current
     }
 
@@ -51,19 +45,18 @@ class ProjectIndex(
             return IndexUpdateResult.Applied(current, IndexDelta.Unchanged)
         }
 
-        val files = LinkedHashMap(current.files)
-        files[entry.path] = entry
         val delta = if (previous == null) {
+            current = IndexSnapshot.of(
+                revision = current.revision + 1,
+                workspaceGeneration = current.workspaceGeneration,
+                files = current.files + (entry.path to entry),
+                status = current.status,
+            )
             IndexDelta.Added(entry)
         } else {
+            current = current.replace(previous, entry)
             IndexDelta.Replaced(previous, entry)
         }
-        current = IndexSnapshot.of(
-            revision = current.revision + 1,
-            workspaceGeneration = current.workspaceGeneration,
-            files = files,
-            status = current.status,
-        )
         return IndexUpdateResult.Applied(current, delta)
     }
 

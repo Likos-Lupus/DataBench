@@ -72,6 +72,28 @@ class ProjectIndexTest {
     }
 
     @Test
+    fun replacingOneOfSeveralTagContributionsPreservesOtherPacksAndPriorSnapshots() {
+        val path = "data/demo/tags/function/tick.json"
+        val first = entry(path, """{"values":["demo:a"]}""", pack = "one")
+        val other = entry(path, """{"values":["demo:b"]}""", pack = "two")
+        val changed = entry(path, """{"values":["demo:c","demo:d"]}""", version = 2, pack = "one")
+        val index = ProjectIndex(initialWorkspaceGeneration = 1)
+        index.rebuild(listOf(other, first))
+        val before = index.snapshot()
+        index.update(changed)
+        val after = index.snapshot()
+        val rebuilt = IndexSnapshot.of(0, 1, mapOf(other.path to other, changed.path to changed))
+        assertTrue(after.isEquivalentTo(rebuilt))
+        assertEquals(listOf(first.path, other.path), after.files.keys.toList())
+        assertEquals(first.references, before.referencesByFile.getValue(first.path))
+        assertEquals(changed.references, after.referencesByFile.getValue(first.path))
+        assertEquals(
+            listOf(first, other).flatMap { it.declarations },
+            before.declarationsById.values.flatten()
+        )
+    }
+
+    @Test
     fun staleWorkspaceGenerationIsRejected() {
         val index = ProjectIndex(initialWorkspaceGeneration = 2)
         val result = index.update(entry("data/demo/function/a.mcfunction", "say a", generation = 1))
@@ -228,6 +250,63 @@ class ProjectIndexTest {
     }
 
     @Test
+    fun usageCountsFollowPackPriorityAndKeepAmbiguousCandidatesWhenOrderIsUnknown() {
+        val path = "data/demo/function/shared.mcfunction"
+        val base = entry(path, "say base", pack = "base")
+        val overlay = entry(path, "say override", pack = "override")
+        val caller = entry(
+            "data/demo/tags/function/caller.json",
+            """{"values":["demo:shared","#demo:shared"]}"""
+        )
+        val index = ProjectIndex(initialWorkspaceGeneration = 1)
+        index.rebuild(listOf(caller, base, overlay))
+        val snapshot = index.snapshot()
+        val order = listOf(base.packId, overlay.packId)
+        val low = base.declarations.single()
+        val high = overlay.declarations.single()
+        assertEquals(1, snapshot.usageCount(low))
+        assertEquals(1, snapshot.usageCount(high))
+        assertEquals(0, snapshot.usageCount(low, order))
+        assertTrue(snapshot.usages(low, order).isEmpty())
+        assertEquals(listOf(caller.references.first()), snapshot.usages(high, order))
+        assertEquals(1, snapshot.usageCount(low, order.reversed()))
+        assertEquals(0, snapshot.usageCount(high, order.reversed()))
+    }
+
+    @Test
+    fun usageLocationsStayOrderedAndBoundedAfterEditingOneCaller() {
+        val target = entry("data/demo/function/a.mcfunction", "say hi")
+        val symbol = target.declarations.single()
+        val callers = listOf("first", "middle", "third").map {
+            entry("data/demo/tags/function/$it.json", """{"values":["demo:a"]}""")
+        }
+        val index = ProjectIndex(initialWorkspaceGeneration = 1)
+        index.rebuild(callers.reversed() + target)
+        val before = index.snapshot()
+        val changed = entry(
+            "data/demo/tags/function/middle.json",
+            """{"values":["demo:a","demo:a"]}""",
+            version = 2,
+        )
+        index.update(changed)
+        val after = index.snapshot()
+        val expected = callers.first().references + changed.references + callers.last().references
+        assertEquals(4, after.usageCount(symbol))
+        assertEquals(expected, after.usages(symbol))
+        assertEquals(expected.take(2), after.usages(symbol, limit = 2))
+        assertEquals(callers.flatMap { it.references }, before.usages(symbol))
+
+        index.update(
+            entry("data/demo/tags/function/middle.json", """{"values":["demo:b"]}""", version = 3)
+        )
+        assertEquals(
+            callers.first().references + callers.last().references,
+            index.snapshot().usages(symbol)
+        )
+        assertEquals(4, after.usageCount(symbol))
+    }
+
+    @Test
     fun statusChangesArePublishedWithoutRebuildingFiles() {
         val index = ProjectIndex(initialWorkspaceGeneration = 1)
         index.update(entry("data/demo/function/a.mcfunction", "say a"))
@@ -260,7 +339,7 @@ class ProjectIndexTest {
             documentVersion = version,
             workspaceGeneration = generation,
             runtimeGeneration = null,
-            profile = MinecraftVersionProfile.CURRENT_26_1_2,
+            profile = MinecraftVersionProfile.current,
         )
         val descriptor = DataPackFileClassifier().classify(workspacePath)
         val analysis = analyzer.analyze(ParseRequest(stamp, descriptor, text))

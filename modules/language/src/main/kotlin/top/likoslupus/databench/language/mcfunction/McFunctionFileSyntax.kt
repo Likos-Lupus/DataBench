@@ -31,9 +31,16 @@ sealed interface MacroSegment {
         override val range: TextRange,
         val name: String,
         val closed: Boolean,
-    ) : MacroSegment
+    ) : MacroSegment {
+
+        val valid: Boolean get() = closed && isMacroParameterName(name)
+
+    }
 
 }
+
+fun isMacroParameterName(name: String): Boolean =
+    name.isNotEmpty() && name.all { it == '_' || it.isLetterOrDigit() }
 
 sealed interface McFunctionLine {
 

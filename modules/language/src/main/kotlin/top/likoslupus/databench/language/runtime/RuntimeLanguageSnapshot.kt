@@ -71,9 +71,11 @@ class CommandTreeSnapshot private constructor(
     rootCommands: Set<String>,
     val commandCount: Int,
     val captured: Boolean,
+    usage: Map<String, String>,
 ) {
 
     val rootCommands: Set<String> = rootCommands.toSet()
+    val usage: Map<String, String> = usage.toMap()
 
     companion object {
 
@@ -81,17 +83,20 @@ class CommandTreeSnapshot private constructor(
             rootCommands: Collection<String>,
             commandCount: Int,
             captured: Boolean = true,
+            usage: Map<String, String> = emptyMap(),
         ): CommandTreeSnapshot =
             CommandTreeSnapshot(
                 rootCommands = rootCommands.toSet(),
                 commandCount = commandCount,
                 captured = captured,
+                usage = usage,
             )
 
         val UNKNOWN: CommandTreeSnapshot = CommandTreeSnapshot(
             rootCommands = emptySet(),
             commandCount = 0,
             captured = false,
+            usage = emptyMap(),
         )
 
     }

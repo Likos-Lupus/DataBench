@@ -2,7 +2,6 @@ package top.likoslupus.databench.language.api
 
 import top.likoslupus.databench.core.document.DocumentId
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
-import top.likoslupus.databench.language.api.ParseCache.Entry
 import top.likoslupus.databench.language.document.ResourceKind
 
 data class ParseCacheKey(
@@ -57,13 +56,7 @@ class ParseCache(
         val retainedCharacters: Int,
     )
 
-    private val entries = object : LinkedHashMap<ParseCacheKey, Entry>(16, 0.75f, true) {
-
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ParseCacheKey, Entry>?): Boolean =
-            size > maxEntries
-
-    }
-
+    private val entries = LinkedHashMap<ParseCacheKey, Entry>(16, 0.75f, true)
     private var retainedCharacters: Int = 0
 
     @Synchronized
@@ -80,9 +73,9 @@ class ParseCache(
         entries.remove(key)?.let { retainedCharacters -= it.retainedCharacters }
         val retained = request.text.length
         if (retained > maxRetainedCharacters) return
+        trim(retained)
         entries[key] = Entry(result, retained)
         retainedCharacters += retained
-        trim()
     }
 
     @Synchronized
@@ -99,9 +92,11 @@ class ParseCache(
     fun retainedCharacters(): Int =
         retainedCharacters
 
-    private fun trim() {
+    private fun trim(incoming: Int) {
         val iterator = entries.entries.iterator()
-        while (retainedCharacters > maxRetainedCharacters && iterator.hasNext()) {
+        while (entries.size >= maxEntries ||
+            retainedCharacters > maxRetainedCharacters - incoming
+        ) {
             val entry = iterator.next()
             retainedCharacters -= entry.value.retainedCharacters
             iterator.remove()

@@ -1,5 +1,8 @@
 [versions]
 minecraft = "26.1.2"
+minecraft262 = "26.2"
+fabric262 = "0.161.0+26.2"
+neoforge262 = "26.2.0.88"
 java = "25"
 kotlin = "2.4.21"
 fabric-loader = "0.19.5"

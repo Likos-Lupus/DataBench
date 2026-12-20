@@ -22,6 +22,7 @@ object McFunctionSemanticExtractor {
         descriptor: ResourceFileDescriptor,
         syntax: McFunctionFileSyntax,
         analyses: Map<Int, CommandLineAnalysis> = emptyMap(),
+        inferCommandReferences: Boolean = false,
     ): McFunctionSemanticResult {
         val sourceVersion = stamp.toSourceVersion()
         val declarations = ArrayList<SymbolDeclaration>()
@@ -31,13 +32,18 @@ object McFunctionSemanticExtractor {
         functionDeclaration(descriptor, sourceVersion)?.let { declarations += it }
 
         syntax.commandLines.forEach { line ->
-            val analysis = analyses[line.lineNumber] ?: return@forEach
             if (!line.isStaticallyAnalyzable) return@forEach
             if (line.commandText.isEmpty()) return@forEach
+            val arguments = analyses[line.lineNumber]?.arguments ?: run {
+                if (!inferCommandReferences) return@forEach
+                val previous = syntax.lines.getOrNull(line.lineNumber - 1) as? CommandLine
+                if (previous?.commandText?.endsWith('\\') == true) return@forEach
+                StaticCommandArguments.extract(line.commandText)
+            }
             extractArguments(
                 descriptor = descriptor,
                 line = line,
-                analysis = analysis,
+                arguments = arguments,
                 sourceVersion = sourceVersion,
                 declarations = declarations,
                 references = references,
@@ -76,13 +82,13 @@ object McFunctionSemanticExtractor {
     private fun extractArguments(
         descriptor: ResourceFileDescriptor,
         line: CommandLine,
-        analysis: CommandLineAnalysis,
+        arguments: List<CommandArgumentAnalysis>,
         sourceVersion: SourceVersion,
         declarations: MutableList<SymbolDeclaration>,
         references: MutableList<SymbolReference>,
         issues: MutableList<ParseIssue>,
     ) {
-        analysis.arguments.forEach { argument ->
+        arguments.forEach { argument ->
             extractArgument(
                 descriptor = descriptor,
                 line = line,

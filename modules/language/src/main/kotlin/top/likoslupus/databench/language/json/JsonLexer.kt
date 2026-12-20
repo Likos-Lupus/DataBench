@@ -22,18 +22,18 @@ class JsonLexer : LineLexer {
                 character.isWhitespace() -> index++
 
                 character == '"' -> {
+                    val firstToken = tokens.size
                     val stringStart = index
                     val end = scanString(
                         line,
                         lineStartOffset,
                         stringStart,
                         tokens,
-                        false
                     )
                     index = end
                     val property = isPropertyName(line, end)
                     if (property) {
-                        for (position in tokens.indices) {
+                        for (position in firstToken until tokens.size) {
                             val token = tokens[position]
                             if (
                                 token.kind == TokenKind.STRING &&
@@ -47,8 +47,8 @@ class JsonLexer : LineLexer {
                 }
 
                 character == '-' || character.isDigit() -> {
-                    val match = NUMBER.find(line, index)
-                    if (match != null && match.range.first == index) {
+                    val match = NUMBER.matchAt(line, index)
+                    if (match != null) {
                         tokens += span(
                             lineStartOffset,
                             index,
@@ -91,7 +91,6 @@ class JsonLexer : LineLexer {
         lineStartOffset: Int,
         start: Int,
         tokens: MutableList<TokenSpan>,
-        propertyName: Boolean,
     ): Int {
         var index = start + 1
         var segmentStart = start
@@ -103,10 +102,10 @@ class JsonLexer : LineLexer {
                             lineStartOffset,
                             segmentStart,
                             index,
-                            if (propertyName) TokenKind.PROPERTY_NAME else TokenKind.STRING,
+                            TokenKind.STRING,
                         )
                     }
-                    val escapeEnd = minOf(index + 2, line.length)
+                    val escapeEnd = line.codePointEndAt(index + 1)
                     tokens += span(
                         lineStartOffset,
                         index,
@@ -123,7 +122,7 @@ class JsonLexer : LineLexer {
                         lineStartOffset,
                         segmentStart,
                         index,
-                        if (propertyName) TokenKind.PROPERTY_NAME else TokenKind.STRING,
+                        TokenKind.STRING,
                     )
                     return index
                 }
@@ -136,7 +135,7 @@ class JsonLexer : LineLexer {
                 lineStartOffset,
                 segmentStart,
                 line.length,
-                if (propertyName) TokenKind.PROPERTY_NAME else TokenKind.STRING,
+                TokenKind.STRING,
             )
         }
         return line.length

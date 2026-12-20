@@ -69,7 +69,7 @@ class DataPackFileClassifierTest {
 
     @Test
     fun layoutIsBoundToTheCurrentProfile() {
-        assertNotNull(VersionedResourceLayout.forProfile(MinecraftVersionProfile.CURRENT_26_1_2))
+        assertNotNull(VersionedResourceLayout.forProfile(MinecraftVersionProfile.current))
         assertNull(
             VersionedResourceLayout.forProfile(
                 MinecraftVersionProfile(
