@@ -40,3 +40,18 @@ tasks.withType<JavaCompile>().configureEach {
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
 }
+
+val benchmark by sourceSets.creating {
+    compileClasspath += sourceSets["main"].output + sourceSets["main"].compileClasspath
+    runtimeClasspath += sourceSets["main"].runtimeClasspath
+}
+
+tasks.register<JavaExec>("benchmarkEditor") {
+    group = "verification"
+    description = "Measures typing, incremental search and visible highlights on a standalone JVM."
+    classpath = benchmark.runtimeClasspath
+    mainClass.set("top.likoslupus.databench.presentation.EditorBenchmarkKt")
+    minHeapSize = "128m"
+    maxHeapSize = "512m"
+    jvmArgs("-Djava.awt.headless=true")
+}
