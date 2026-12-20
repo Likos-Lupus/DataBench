@@ -21,6 +21,15 @@ object WorkspaceCodec {
                     writeInt(value.maximumVersion)
                 }
 
+                Operation.READ_BATCH -> {
+                    require(value.reads.size in 1..WorkspaceProtocol.MAX_BATCH)
+                    writeByte(value.reads.size)
+                    for (target in value.reads) {
+                        path(target.path)
+                        stamp(target.known ?: FileStamp.Absent)
+                    }
+                }
+
                 Operation.ROOT, Operation.RELOAD -> Unit
                 Operation.LIST, Operation.READ -> path(requireNotNull(value.path))
                 Operation.DELETE, Operation.RENAME, Operation.WRITE -> {
@@ -47,6 +56,14 @@ object WorkspaceCodec {
             when (operation) {
                 Operation.HELLO ->
                     RemoteRequest(operation, minimumVersion = readInt(), maximumVersion = readInt())
+
+                Operation.READ_BATCH -> {
+                    val size = readUnsignedByte()
+                    require(size in 1..WorkspaceProtocol.MAX_BATCH)
+                    val targets = List(size) { ReadTarget(path(), stamp() as? FileStamp.Present) }
+                    require(targets.distinctBy { it.path }.size == size)
+                    RemoteRequest(operation, reads = targets)
+                }
 
                 Operation.ROOT, Operation.RELOAD -> RemoteRequest(operation)
                 Operation.LIST, Operation.READ -> RemoteRequest(operation, path())
@@ -118,6 +135,32 @@ object WorkspaceCodec {
                                 true -> 2
                             }
                         )
+                        if (size() > WorkspaceProtocol.MAX_MESSAGE) {
+                            throw ProtocolException(RemoteError.TOO_LARGE)
+                        }
+                    }
+                }
+
+                is RemoteResponse.Batch -> {
+                    require(value.results.size in 1..WorkspaceProtocol.MAX_BATCH)
+                    writeByte(7)
+                    writeByte(value.results.size)
+                    for (item in value.results) {
+                        path(item.path)
+                        when (item) {
+                            is ReadResult.Unchanged -> writeByte(0)
+                            is ReadResult.Changed -> {
+                                writeByte(1)
+                                stamp(item.file.stamp)
+                                writeBoolean(item.file.readOnly)
+                                string(item.file.text, WorkspaceProtocol.MAX_FILE)
+                            }
+
+                            is ReadResult.Failed -> {
+                                writeByte(2)
+                                writeByte(item.reason.code)
+                            }
+                        }
                         if (size() > WorkspaceProtocol.MAX_MESSAGE) {
                             throw ProtocolException(RemoteError.TOO_LARGE)
                         }
@@ -226,6 +269,33 @@ object WorkspaceCodec {
                     val code = readUnsignedByte()
                     val error = RemoteError.entries.first { it.code == code }
                     RemoteResponse.Failure(error, if (flag()) stamp() else null)
+                }
+
+                7 -> {
+                    val count = readUnsignedByte()
+                    require(count in 1..WorkspaceProtocol.MAX_BATCH)
+                    RemoteResponse.Batch(List(count) {
+                        val path = path()
+                        when (readUnsignedByte()) {
+                            0 -> ReadResult.Unchanged(path)
+                            1 -> {
+                                val stamp = stamp()
+                                require(stamp is FileStamp.Present)
+                                val readOnly = flag()
+                                val text = string(WorkspaceProtocol.MAX_FILE)
+                                ReadResult.Changed(FileContent(path, text, stamp, readOnly))
+                            }
+
+                            2 -> {
+                                val code = readUnsignedByte()
+                                ReadResult.Failed(
+                                    path,
+                                    RemoteError.entries.first { it.code == code })
+                            }
+
+                            else -> throw ProtocolException(RemoteError.MALFORMED)
+                        }
+                    })
                 }
 
                 else -> throw ProtocolException(RemoteError.UNSUPPORTED)

@@ -14,6 +14,8 @@ object WorkspaceProtocol {
     const val MAX_MESSAGE = 9 * 1024 * 1024
     const val MAX_ENTRIES = 20_000
     const val MAX_PENDING = 16
+    const val MAX_BATCH = 16
+    const val BATCH_BYTES = 512 * 1024
 
 }
 
@@ -37,6 +39,7 @@ enum class Operation(val code: Int, val required: RemoteCapability) {
     DELETE(8, RemoteCapability.WRITE),
     RENAME(9, RemoteCapability.WRITE),
     RELOAD(10, RemoteCapability.RELOAD),
+    READ_BATCH(11, RemoteCapability.READ),
 
 }
 
@@ -64,6 +67,22 @@ enum class RemoteError(val code: Int) {
 
 }
 
+data class ReadTarget(val path: WorkspacePath, val known: FileStamp.Present? = null)
+
+sealed interface ReadResult {
+
+    val path: WorkspacePath
+
+    data class Changed(val file: FileContent) : ReadResult {
+
+        override val path get() = file.path
+    }
+
+    data class Unchanged(override val path: WorkspacePath) : ReadResult
+
+    data class Failed(override val path: WorkspacePath, val reason: RemoteError) : ReadResult
+}
+
 data class RemoteRequest(
     val operation: Operation,
     val path: WorkspacePath? = null,
@@ -72,6 +91,7 @@ data class RemoteRequest(
     val text: String? = null,
     val minimumVersion: Int = WorkspaceProtocol.VERSION,
     val maximumVersion: Int = WorkspaceProtocol.VERSION,
+    val reads: List<ReadTarget> = emptyList(),
 )
 
 sealed interface RemoteResponse {
@@ -82,6 +102,8 @@ sealed interface RemoteResponse {
     ) : RemoteResponse
 
     data class Listing(val entries: List<FileEntry>) : RemoteResponse
+
+    data class Batch(val results: List<ReadResult>) : RemoteResponse
 
     data class Content(val file: FileContent) : RemoteResponse
 

@@ -1,5 +1,6 @@
 package top.likoslupus.databench.application.remote
 
+import top.likoslupus.databench.application.port.BatchWorkspaceReader
 import top.likoslupus.databench.application.port.WorkspacePort
 import top.likoslupus.databench.core.workspace.model.*
 import top.likoslupus.databench.protocol.*
@@ -10,7 +11,12 @@ import java.util.concurrent.TimeUnit
 
 class RemoteWorkspacePort(
     private val send: (ByteArray) -> Unit,
-) : WorkspacePort {
+) : WorkspacePort, BatchWorkspaceReader {
+
+    @Volatile
+    private var batching = true
+    override val maxBatchFiles = WorkspaceProtocol.MAX_BATCH
+    override val maxBatchBytes get() = WorkspaceProtocol.BATCH_BYTES
 
     private val pending = ConcurrentHashMap<Long, CompletableFuture<RemoteResponse>>()
     private val incoming = FrameCodec.Assembler()
@@ -52,6 +58,7 @@ class RemoteWorkspacePort(
                 require(transfer.session != 0L && id == 1L)
                 session = transfer.session
             } else require(transfer.session == session)
+            pending.remove(id)
             result.complete(response)
         } catch (e: Exception) {
             result.completeExceptionally(WorkspaceException(WorkspaceError.Io("Invalid response")))
@@ -86,6 +93,71 @@ class RemoteWorkspacePort(
             else CompletableFuture.completedFuture(RemoteResponse.Failure(RemoteError.PERMISSION))
         }
 
+    private fun readCall(request: RemoteRequest): CompletionStage<RemoteResponse> =
+        call(request).thenCompose { result ->
+            if (result is RemoteResponse.Failure && result.reason == RemoteError.RATE_LIMIT) {
+                CompletableFuture.runAsync(
+                    {},
+                    CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS)
+                )
+                        .thenCompose { call(request) }
+            } else CompletableFuture.completedFuture(result)
+        }
+
+    override fun readBatch(
+        targets: Map<WorkspacePath, FileStamp.Present?>,
+    ): CompletionStage<Map<WorkspacePath, Result<FileContent?>>> {
+        require(targets.size in 1..WorkspaceProtocol.MAX_BATCH)
+        val reads = targets.map { ReadTarget(it.key, it.value) }
+        if (!batching) return readIndividually(reads)
+        return readCall(RemoteRequest(Operation.READ_BATCH, reads = reads)).thenCompose { result ->
+            if (result is RemoteResponse.Failure && result.reason == RemoteError.UNSUPPORTED) {
+                batching = false
+                return@thenCompose readIndividually(reads)
+            }
+            val items = (result.checked() as RemoteResponse.Batch).results
+            require(items.size == reads.size)
+            val files = LinkedHashMap<WorkspacePath, Result<FileContent?>>()
+            val retry = ArrayList<ReadTarget>()
+            for ((i, item) in items.withIndex()) {
+                val target = reads[i]
+                require(item.path == target.path)
+                when (item) {
+                    is ReadResult.Changed -> files[item.path] = Result.success(item.file)
+                    is ReadResult.Unchanged -> {
+                        require(target.known != null)
+                        files[item.path] = Result.success(null)
+                    }
+
+                    is ReadResult.Failed -> if (item.reason == RemoteError.TOO_LARGE) {
+                        retry += target
+                    } else {
+                        files[item.path] =
+                            Result.failure(WorkspaceException(item.reason.workspaceError()))
+                    }
+                }
+            }
+            if (retry.isEmpty()) CompletableFuture.completedFuture(files)
+            else readIndividually(retry).thenApply { files + it }
+        }
+    }
+
+    private fun readIndividually(
+        targets: List<ReadTarget>,
+    ): CompletionStage<Map<WorkspacePath, Result<FileContent?>>> {
+        val files = LinkedHashMap<WorkspacePath, Result<FileContent?>>()
+        var stage: CompletionStage<Unit> = CompletableFuture.completedFuture(Unit)
+        for (target in targets) {
+            stage = stage.thenCompose {
+                read(target.path).handle { file, error ->
+                    files[target.path] =
+                        if (error == null) Result.success(file) else Result.failure(error)
+                }
+            }
+        }
+        return stage.thenApply { files }
+    }
+
     override fun listRoot() =
         listEntries(null)
 
@@ -93,7 +165,7 @@ class RemoteWorkspacePort(
         listEntries(path)
 
     private fun listEntries(path: WorkspacePath?): CompletionStage<List<FileEntry>> =
-        call(
+        readCall(
             RemoteRequest(if (path == null) Operation.ROOT else Operation.LIST, path)
         ).thenApply { result ->
             val entries = (result.checked() as RemoteResponse.Listing).entries
@@ -102,7 +174,7 @@ class RemoteWorkspacePort(
         }
 
     override fun read(path: WorkspacePath): CompletionStage<FileContent> =
-        call(RemoteRequest(Operation.READ, path)).thenApply {
+        readCall(RemoteRequest(Operation.READ, path)).thenApply {
             val file = (it.checked() as RemoteResponse.Content).file
             require(file.path == path && file.stamp is FileStamp.Present)
             file

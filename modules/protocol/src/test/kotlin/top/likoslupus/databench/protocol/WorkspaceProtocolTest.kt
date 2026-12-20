@@ -62,6 +62,32 @@ class WorkspaceProtocolTest {
     }
 
     @Test
+    fun batchReadPreservesStampsAndRejectsAmbiguousTargets() {
+        val batch = RemoteRequest(
+            Operation.READ_BATCH,
+            reads = listOf(ReadTarget(source, stamp), ReadTarget(target))
+        )
+        val payload = WorkspaceCodec.request(batch)
+        assertEquals(batch, WorkspaceCodec.request(payload))
+        for (count in listOf(0, WorkspaceProtocol.MAX_BATCH + 1)) {
+            val malformed = payload.copyOf().apply { this[1] = count.toByte() }
+            assertThrows(Exception::class.java) { WorkspaceCodec.request(malformed) }
+        }
+        val duplicate = batch.copy(reads = listOf(ReadTarget(source), ReadTarget(source, stamp)))
+        assertThrows(Exception::class.java) {
+            WorkspaceCodec.request(
+                WorkspaceCodec.request(
+                    duplicate
+                )
+            )
+        }
+        val response = RemoteResponse.Batch(
+            listOf(ReadResult.Unchanged(source), ReadResult.Failed(target, RemoteError.NOT_FOUND))
+        )
+        assertEquals(response, WorkspaceCodec.response(WorkspaceCodec.response(response)))
+    }
+
+    @Test
     fun rejectsMalformedLengthsTraversalTrailingBytesAndUnknownTags() {
         val read = WorkspaceCodec.request(RemoteRequest(Operation.READ, source))
         val badLength = read.copyOf()

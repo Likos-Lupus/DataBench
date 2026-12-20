@@ -2,10 +2,7 @@ package top.likoslupus.databench.application.remote
 
 import top.likoslupus.databench.application.port.WorkspacePort
 import top.likoslupus.databench.core.workspace.WorkspacePathRules
-import top.likoslupus.databench.core.workspace.model.WorkspaceError
-import top.likoslupus.databench.core.workspace.model.WorkspaceException
-import top.likoslupus.databench.core.workspace.model.WorkspacePath
-import top.likoslupus.databench.core.workspace.model.WriteResult
+import top.likoslupus.databench.core.workspace.model.*
 import top.likoslupus.databench.protocol.*
 import java.time.Instant
 import java.util.*
@@ -33,6 +30,7 @@ class RemoteWorkspaceServer(
 
     private var session = 0L
     private var highest = 0L
+    @Volatile
     private var closed = false
     private val incoming = FrameCodec.Assembler()
     private var window = System.nanoTime()
@@ -125,6 +123,9 @@ class RemoteWorkspaceServer(
     }
 
     private fun valid(request: RemoteRequest): Boolean {
+        if (request.operation == Operation.READ_BATCH) {
+            return request.reads.all { WorkspacePathRules.isEditableTextFile(it.path) }
+        }
         val path = request.path ?: return request.operation == Operation.ROOT ||
                 request.operation == Operation.RELOAD
         return when (request.operation) {
@@ -168,6 +169,8 @@ class RemoteWorkspaceServer(
                 }
             }
 
+            Operation.READ_BATCH -> return readBatch(request.reads, writable)
+
             Operation.READ -> return port.read(requireNotNull(path)).thenApply {
                 RemoteResponse.Content(it.copy(readOnly = it.readOnly || !writable))
             }
@@ -207,6 +210,37 @@ class RemoteWorkspaceServer(
                 is WriteResult.Failure -> RemoteResponse.Failure(it.error.remote())
             }
         }
+    }
+
+    private fun readBatch(
+        targets: List<ReadTarget>,
+        writable: Boolean
+    ): CompletionStage<RemoteResponse> {
+        val results = ArrayList<ReadResult>(targets.size)
+        var remaining = WorkspaceProtocol.BATCH_BYTES.toLong()
+        var stage: CompletionStage<Unit> = CompletableFuture.completedFuture(Unit)
+        for ((path, known) in targets) {
+            stage = stage.thenCompose {
+                if (closed || remaining <= 0) {
+                    val reason = if (closed) RemoteError.CLOSED else RemoteError.TOO_LARGE
+                    results += ReadResult.Failed(path, reason)
+                    return@thenCompose CompletableFuture.completedFuture(Unit)
+                }
+                port.read(path).handle { file, error ->
+                    val stamp = file?.stamp as? FileStamp.Present
+                    results += when {
+                        error != null -> ReadResult.Failed(path, remoteError(error))
+                        stamp == null || file.path != path ->
+                            ReadResult.Failed(path, RemoteError.IO)
+
+                        stamp == known -> ReadResult.Unchanged(path)
+                        else -> ReadResult.Changed(file.copy(readOnly = file.readOnly || !writable))
+                    }
+                    if (stamp != null) remaining -= stamp.size
+                }
+            }
+        }
+        return stage.thenApply { RemoteResponse.Batch(results) }
     }
 
     private fun respond(id: Long, value: RemoteResponse, send: (ByteArray) -> Unit) {
