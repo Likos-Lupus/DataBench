@@ -74,6 +74,23 @@ class PathPolicyTest {
     }
 
     @Test
+    fun rejectsRootLinksOnOpenAndAfterWorkspaceIsCached() {
+        val workspace = Files.createDirectory(root.resolve("datapacks"))
+        Files.createDirectory(workspace.resolve(pack.value))
+        val policy = PathPolicy(workspace)
+        val packRoot = WorkspacePath.packRoot(pack)
+        policy.resolve(packRoot)
+        val outside = Files.move(workspace, root.resolve("moved"))
+        Files.createSymbolicLink(workspace, outside)
+        assertThrows(WorkspaceException::class.java) { PathPolicy(workspace) }
+        assertThrows(WorkspaceException::class.java) { policy.resolve(packRoot) }
+        assertThrows(WorkspaceException::class.java) { policy.resolveParent(packRoot) }
+        assertThrows(WorkspaceException::class.java) {
+            policy.resolveForCreate(packRoot.child("pack.mcmeta"))
+        }
+    }
+
+    @Test
     fun exactCaseDoesNotBypassExistingEntries() {
         val packDir = root.resolve("example")
         Files.createDirectories(packDir)

@@ -5,9 +5,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import top.likoslupus.databench.core.workspace.PathPolicy
 import top.likoslupus.databench.core.workspace.model.*
+import top.likoslupus.databench.workspace.minecraft.AnalysisExecutors
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -39,6 +43,91 @@ class LocalWorkspaceBackendTest {
     }
 
     @Test
+    fun overloadAndClosingTheWorldSettlePendingOperationsWithoutWriting() {
+        val executor =
+            AnalysisExecutors.create("DataBench-Test-IO-", queueCapacity = 1, maxThreads = 1)
+        val gate = CountDownLatch(1)
+        val backend = LocalWorkspaceBackend(
+            PathPolicy(root),
+            { listOf(packEntry) },
+            root.resolve("backups"),
+            "test",
+            executor,
+        )
+        val path = WorkspacePath.parse(packId, "data/example/function/start.mcfunction")!!
+        try {
+            executor.execute { gate.await(10, TimeUnit.SECONDS) }
+            val queued = backend.create(path, "say hello".toByteArray())
+            val rejected = backend.create(path, "say hello".toByteArray()).value()
+            assertInstanceOf(WorkspaceError.Io::class.java, (rejected as WriteResult.Failure).error)
+            assertThrows(ExecutionException::class.java) { backend.listRoot().value() }
+            backend.close()
+            executor.shutdown()
+            gate.countDown()
+            val result = queued.toCompletableFuture().get(5, TimeUnit.SECONDS)
+            assertInstanceOf(
+                WorkspaceError.WorkspaceClosed::class.java,
+                (result as WriteResult.Failure).error
+            )
+            assertThrows(ExecutionException::class.java) { backend.listRoot().value() }
+            assertFalse(Files.exists(root.resolve(path.toString())))
+        } finally {
+            gate.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun closingWorkspaceBeforeReplacementCancelsActiveAndQueuedSaves() {
+        val path = WorkspacePath.parse(packId, "data/example/function/start.mcfunction")!!
+        val target = root.resolve(path.toString())
+        Files.createDirectories(target.parent)
+        Files.writeString(target, "say original")
+        val executor =
+            AnalysisExecutors.create("DataBench-Test-Save-", queueCapacity = 1, maxThreads = 1)
+        val written = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val nio = NioFileOperations()
+        val operations = object : FileOperations by nio {
+            override fun writeAndForce(path: Path, bytes: ByteArray) {
+                nio.writeAndForce(path, bytes)
+                written.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+        }
+        val backend = LocalWorkspaceBackend(
+            PathPolicy(root),
+            { listOf(packEntry) },
+            root.resolve("backups"),
+            "test",
+            executor,
+            operations,
+        )
+        try {
+            val stamp = backend.read(path).toCompletableFuture().get(5, TimeUnit.SECONDS).stamp
+            val active = backend.write(path, "say active".toByteArray(), stamp)
+            assertTrue(written.await(5, TimeUnit.SECONDS))
+            val queued = backend.write(path, "say queued".toByteArray(), stamp)
+            assertFalse(queued.toCompletableFuture().isDone)
+            backend.close()
+            executor.shutdown()
+            release.countDown()
+            for (save in listOf(active, queued)) {
+                val result =
+                    save.toCompletableFuture().get(5, TimeUnit.SECONDS) as WriteResult.Failure
+                assertInstanceOf(WorkspaceError.WorkspaceClosed::class.java, result.error)
+            }
+            assertEquals("say original", Files.readString(target))
+            assertEquals(listOf(target), Files.list(target.parent).use { it.toList() })
+            val backup = BackupManager(root.resolve("backups")).latestBackup("test", path)
+            assertEquals("say original", Files.readString(requireNotNull(backup)))
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun listsPacksAndReadsWritesFiles() {
         val backend = backend()
         assertEquals(1, backend.listRoot().value().size)
@@ -61,8 +150,9 @@ class LocalWorkspaceBackendTest {
     fun createsDataPackWithMetadata() {
         val backend = backend()
         val id = PackId.parse("new_pack")!!
-        val metadata = /* language=JSON */ """{"pack":{"description":"Test","min_format":[101,1],"max_format":[101,1]}}"""
-                .toByteArray()
+        val metadata = /* language=JSON */
+            """{"pack":{"description":"Test","min_format":[101,1],"max_format":[101,1]}}"""
+                    .toByteArray()
 
         val result = backend.createPack(id, metadata).value()
 
@@ -101,14 +191,14 @@ class LocalWorkspaceBackendTest {
         Files.write(oversized, ByteArray((LocalWorkspaceBackend.MAX_FILE_SIZE + 1).toInt()))
 
         val oversizedPath = WorkspacePath.parse(packId, "data/example/function/big.mcfunction")!!
-        assertThrows(java.util.concurrent.ExecutionException::class.java) {
+        assertThrows(ExecutionException::class.java) {
             backend.read(oversizedPath).value()
         }
 
         val invalid = root.resolve("example/data/example/function/bad.mcfunction")
         Files.write(invalid, byteArrayOf(0xC3.toByte(), 0x28))
         val invalidPath = WorkspacePath.parse(packId, "data/example/function/bad.mcfunction")!!
-        assertThrows(java.util.concurrent.ExecutionException::class.java) {
+        assertThrows(ExecutionException::class.java) {
             backend.read(invalidPath).value()
         }
     }

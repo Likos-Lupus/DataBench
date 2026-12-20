@@ -21,6 +21,24 @@ internal class AtomicFileWriter(
         content: ByteArray,
         replace: Boolean,
         beforeReplace: () -> WorkspaceError? = { null },
+    ): AtomicWriteOutcome =
+        commit(target, replace, beforeReplace) { temp ->
+            operations.writeAndForce(temp, content)
+        }
+
+    fun copy(source: Path, target: Path, replace: Boolean): AtomicWriteOutcome =
+        commit(target, replace, { null }) { temp ->
+            operations.copy(source, temp)
+            if (operations.size(temp) != operations.size(source)) {
+                throw IOException("Copy size does not match the original")
+            }
+        }
+
+    private fun commit(
+        target: Path,
+        replace: Boolean,
+        beforeReplace: () -> WorkspaceError?,
+        prepare: (Path) -> Unit,
     ): AtomicWriteOutcome {
         val parent = target.parent
             ?: return AtomicWriteOutcome.Failure(
@@ -30,7 +48,7 @@ internal class AtomicFileWriter(
         var temp: Path? = null
         try {
             temp = operations.createTempFile(parent, TEMP_PREFIX, TEMP_SUFFIX)
-            operations.writeAndForce(temp, content)
+            prepare(temp)
 
             beforeReplace()?.let { error ->
                 return AtomicWriteOutcome.Failure(error)

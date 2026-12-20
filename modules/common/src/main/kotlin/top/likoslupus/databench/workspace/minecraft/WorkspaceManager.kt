@@ -11,9 +11,6 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.*
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.ThreadFactory
-import java.util.concurrent.atomic.AtomicInteger
 
 class WorkspaceHandle internal constructor(
     val id: String,
@@ -35,7 +32,7 @@ class WorkspaceHandle internal constructor(
         if (closed) return
         closed = true
         backend.close()
-        executor.shutdownNow()
+        executor.shutdown()
         analysisExecutor.shutdownNow()
     }
 
@@ -86,7 +83,7 @@ class WorkspaceManager(
         return try {
             Files.createDirectories(available.root)
             val policy = PathPolicy(available.root)
-            val executor = Executors.newSingleThreadExecutor(WorkerThreadFactory("DataBench-Workspace-"))
+            val executor = AnalysisExecutors.create("DataBench-Workspace-", maxThreads = 1)
             val analysisExecutor = try {
                 AnalysisExecutors.create("DataBench-Language-")
             } catch (exception: Exception) {
@@ -140,20 +137,6 @@ class WorkspaceManager(
         val digest = MessageDigest.getInstance("SHA-256")
                 .digest(root.toAbsolutePath().normalize().toString().toByteArray())
         return digest.take(12).joinToString("") { "%02x".format(it) }
-    }
-
-    private class WorkerThreadFactory(
-        private val prefix: String,
-    ) : ThreadFactory {
-
-        private val counter = AtomicInteger(1)
-
-        override fun newThread(runnable: Runnable): Thread =
-            Thread(runnable, "$prefix${counter.getAndIncrement()}").apply {
-                isDaemon = true
-                priority = Thread.NORM_PRIORITY - 1
-            }
-
     }
 
 }

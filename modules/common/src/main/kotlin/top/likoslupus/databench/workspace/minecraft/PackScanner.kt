@@ -21,7 +21,7 @@ import java.util.zip.ZipFile
 class PackScanner(
     private val root: Path,
     private val validator: DirectoryValidator,
-    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.CURRENT_26_1_2,
+    private val profile: MinecraftVersionProfile = MinecraftVersionProfile.current,
 ) : PackCatalog {
 
     override fun listPacks(): List<FileEntry> {
@@ -72,7 +72,7 @@ class PackScanner(
         val bytes = try {
             when (kind) {
                 PackKind.DIRECTORY ->
-                    Files.newInputStream(path.resolve("pack.mcmeta"))
+                    Files.newInputStream(path.resolve("pack.mcmeta"), LinkOption.NOFOLLOW_LINKS)
                             .use { input ->
                                 input.readNBytes((MAX_METADATA_SIZE + 1L).toInt())
                             }

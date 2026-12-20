@@ -16,6 +16,7 @@ internal class BackupManager(
 ) {
 
     private val sequence = AtomicLong(0L)
+    private val writer = AtomicFileWriter(operations)
 
     fun backup(
         workspaceKey: String,
@@ -31,10 +32,8 @@ internal class BackupManager(
                         "${sequence.incrementAndGet().toString().padStart(6, '0')}-" +
                         "${UUID.randomUUID()}.bak"
             )
-            operations.copy(target, destination)
-            if (operations.size(destination) != operations.size(target)) {
-                return WorkspaceError.Io("backup size does not match the original")
-            }
+            val outcome = writer.copy(target, destination, replace = false)
+            if (outcome is AtomicWriteOutcome.Failure) return outcome.error
             cleanup(directory)
             null
         } catch (exception: AccessDeniedException) {
@@ -65,14 +64,8 @@ internal class BackupManager(
     ): WorkspaceError? {
         val backup = latestBackup(workspaceKey, path)
             ?: return WorkspaceError.NotFound("no backup exists for $path")
-        return try {
-            operations.copy(backup, target)
-            null
-        } catch (exception: AccessDeniedException) {
-            WorkspaceError.PermissionDenied(exception.message)
-        } catch (exception: IOException) {
-            WorkspaceError.Io(exception.message)
-        }
+        val outcome = writer.copy(backup, target, replace = true)
+        return (outcome as? AtomicWriteOutcome.Failure)?.error
     }
 
     private fun backupDirectory(workspaceKey: String, path: WorkspacePath): Path {

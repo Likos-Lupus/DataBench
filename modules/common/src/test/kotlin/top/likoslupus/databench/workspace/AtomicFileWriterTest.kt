@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import top.likoslupus.databench.core.workspace.model.WorkspaceError
+import java.nio.channels.ClosedByInterruptException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -43,6 +44,28 @@ class AtomicFileWriterTest {
         )
         assertInstanceOf(AtomicWriteOutcome.Failure::class.java, outcome)
         assertEquals("old", Files.readString(target))
+    }
+
+    @Test
+    fun interruptedWriteRemovesThePartialTemporaryFileAndPreservesTheOriginal() {
+        val target = Files.writeString(root.resolve("tick.mcfunction"), "say original")
+        val operations = object : FileOperations by NioFileOperations() {
+            override fun writeAndForce(path: Path, bytes: ByteArray) {
+                Files.write(path, bytes.copyOf(3))
+                throw ClosedByInterruptException()
+            }
+        }
+        val outcome = AtomicFileWriter(operations).write(
+            target,
+            "say replacement".toByteArray(),
+            replace = true,
+        )
+        assertInstanceOf(
+            WorkspaceError.Io::class.java,
+            (outcome as AtomicWriteOutcome.Failure).error
+        )
+        assertEquals("say original", Files.readString(target))
+        assertEquals(listOf(target), Files.list(root).use { it.toList() })
     }
 
     @Test

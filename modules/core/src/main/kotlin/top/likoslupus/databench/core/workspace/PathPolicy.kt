@@ -7,12 +7,14 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 
 class PathPolicy(
     root: Path,
 ) {
 
-    val realRoot: Path = try {
+    private val rootPath: Path = try {
+        if (Files.isSymbolicLink(root)) throw rejected("symbolic workspace root: $root")
         root.toRealPath()
     } catch (exception: IOException) {
         throw WorkspaceException(
@@ -20,24 +22,51 @@ class PathPolicy(
         )
     }
 
+    private val rootKey = inspectRoot().fileKey()
+
+    val realRoot: Path
+        get() {
+            val current = inspectRoot()
+            if (rootKey != null && current.fileKey() != rootKey)
+                throw rejected("workspace root changed")
+            return rootPath
+        }
+
+    private fun inspectRoot(): BasicFileAttributes =
+        try {
+            val attributes = Files.readAttributes(
+                rootPath,
+                BasicFileAttributes::class.java,
+                LinkOption.NOFOLLOW_LINKS,
+            )
+            if (!attributes.isDirectory ||
+                attributes.isSymbolicLink ||
+                rootPath.toRealPath() != rootPath
+            ) {
+                throw rejected("workspace root must be a directory without symbolic links")
+            }
+            attributes
+        } catch (_: IOException) {
+            throw rejected("cannot inspect workspace root")
+        }
+
     fun resolve(path: WorkspacePath): Path =
-        resolve(path, requireExisting = true, finalMayBeMissing = false)
+        resolve(path, requireExisting = true)
 
     fun resolveForCreate(path: WorkspacePath): Path =
-        resolve(path, requireExisting = false, finalMayBeMissing = true)
+        resolve(path, requireExisting = false)
 
     fun resolveParent(path: WorkspacePath): Path {
         val parent = path.parent() ?: return realRoot
-        return resolve(parent, requireExisting = true, finalMayBeMissing = false)
+        return resolve(parent, requireExisting = true)
     }
 
     fun isInsideRoot(path: Path): Boolean =
-        path.normalize().startsWith(realRoot)
+        path.normalize().startsWith(rootPath)
 
     private fun resolve(
         path: WorkspacePath,
         requireExisting: Boolean,
-        finalMayBeMissing: Boolean,
     ): Path {
         val segments = path.segments
         var current = realRoot
@@ -50,7 +79,7 @@ class PathPolicy(
             if (exists) {
                 val attributes = Files.readAttributes(
                     next,
-                    java.nio.file.attribute.BasicFileAttributes::class.java,
+                    BasicFileAttributes::class.java,
                     LinkOption.NOFOLLOW_LINKS,
                 )
                 if (attributes.isSymbolicLink) {

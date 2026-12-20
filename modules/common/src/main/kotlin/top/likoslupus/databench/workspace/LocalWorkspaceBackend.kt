@@ -1,6 +1,7 @@
 package top.likoslupus.databench.workspace
 
 import top.likoslupus.databench.application.port.WorkspacePort
+import top.likoslupus.databench.application.refactor.NamespacePort
 import top.likoslupus.databench.core.workspace.PathPolicy
 import top.likoslupus.databench.core.workspace.VersionGuard
 import top.likoslupus.databench.core.workspace.WorkspacePathRules
@@ -10,9 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.*
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionStage
-import java.util.concurrent.Executor
+import java.util.concurrent.*
 
 internal class LocalWorkspaceBackend(
     private val policy: PathPolicy,
@@ -21,7 +20,7 @@ internal class LocalWorkspaceBackend(
     private val workspaceKey: String,
     private val executor: Executor,
     private val operations: FileOperations = NioFileOperations(),
-) : WorkspacePort {
+) : WorkspacePort, NamespacePort {
 
     private val atomicWriter = AtomicFileWriter(operations)
     private val backups = BackupManager(backupRoot, operations = operations)
@@ -227,7 +226,12 @@ internal class LocalWorkspaceBackend(
                 return@submitResult failure(it)
             }
             try {
-                operations.deleteIfExists(target)
+                if (closed) return@submitResult failure(WorkspaceError.WorkspaceClosed())
+                val beforeDelete = stampOf(policy.resolve(path))
+                if (!VersionGuard.matches(expected, beforeDelete))
+                    return@submitResult WriteResult.Conflict(beforeDelete)
+                if (!operations.deleteIfExists(target))
+                    return@submitResult WriteResult.Conflict(FileStamp.Absent)
                 WriteResult.Success(FileStamp.Absent)
             } catch (exception: AccessDeniedException) {
                 failure(WorkspaceError.PermissionDenied(exception.message))
@@ -259,12 +263,6 @@ internal class LocalWorkspaceBackend(
             if (operations.exists(targetPath)) {
                 return@submitResult WriteResult.Conflict(stampOf(targetPath))
             }
-            targetPath.parent?.let { parent ->
-                if (!operations.exists(parent)) {
-                    return@submitResult failure(WorkspaceError.NotADirectory("target directory does not exist"))
-                }
-            }
-
             val current = stampOf(sourcePath)
             if (!VersionGuard.matches(expected, current)) {
                 return@submitResult WriteResult.Conflict(current)
@@ -273,24 +271,96 @@ internal class LocalWorkspaceBackend(
                 return@submitResult failure(it)
             }
 
+            operations.createDirectories(targetPath.parent)
+            if (closed) return@submitResult failure(WorkspaceError.WorkspaceClosed())
+            val beforeMove = stampOf(policy.resolve(source))
+            if (!VersionGuard.matches(expected, beforeMove))
+                return@submitResult WriteResult.Conflict(beforeMove)
             try {
-                operations.move(sourcePath, targetPath, atomic = true, replace = false)
-            } catch (_: AtomicMoveNotSupportedException) {
-                try {
-                    operations.move(sourcePath, targetPath, atomic = false, replace = false)
-                } catch (_: FileAlreadyExistsException) {
-                    return@submitResult WriteResult.Conflict(stampOf(targetPath))
-                } catch (exception: IOException) {
-                    return@submitResult failure(exception.asWorkspaceFailure())
-                }
+                operations.move(
+                    sourcePath,
+                    policy.resolveForCreate(target),
+                    atomic = false,
+                    replace = false,
+                )
             } catch (_: FileAlreadyExistsException) {
                 return@submitResult WriteResult.Conflict(stampOf(targetPath))
-            } catch (exception: IOException) {
-                return@submitResult failure(exception.asWorkspaceFailure())
             }
-
-            WriteResult.Success(stampOf(targetPath))
+            WriteResult.Success(beforeMove)
         }
+
+    override fun inspectNamespace(
+        source: WorkspacePath,
+        target: WorkspacePath,
+    ): CompletionStage<Map<WorkspacePath, FileStamp>> =
+        submit { namespaceFiles(source, target) }
+
+    override fun moveNamespace(
+        source: WorkspacePath,
+        target: WorkspacePath,
+        expected: Map<WorkspacePath, FileStamp>,
+    ): CompletionStage<WriteResult> =
+        submitResult {
+            if (namespaceFiles(source, target) != expected)
+                return@submitResult failure(WorkspaceError.Conflict())
+            for (path in expected.keys) {
+                if (closed) return@submitResult failure(WorkspaceError.WorkspaceClosed())
+                backups.backup(workspaceKey, path, policy.resolve(path))?.let {
+                    return@submitResult failure(it)
+                }
+            }
+            if (namespaceFiles(source, target) != expected)
+                return@submitResult failure(WorkspaceError.Conflict())
+            if (closed) return@submitResult failure(WorkspaceError.WorkspaceClosed())
+            operations.move(
+                policy.resolve(source),
+                policy.resolveForCreate(target),
+                atomic = false,
+                replace = false,
+            )
+            WriteResult.Success(FileStamp.Absent)
+        }
+
+    private fun namespaceFiles(
+        source: WorkspacePath,
+        target: WorkspacePath,
+    ): Map<WorkspacePath, FileStamp> {
+        require(source.packId == target.packId && source != target)
+        for (path in listOf(source, target)) {
+            require(
+                path.relative.size == 2 && path.relative.first() == "data" &&
+                        path.relative.last().matches(Regex("[a-z0-9_.-]+"))
+            ) { "Invalid namespace: $path" }
+        }
+        ensureWritable(pack(source))
+        if (operations.exists(policy.resolveForCreate(target))) {
+            throw WorkspaceException(
+                WorkspaceError.AlreadyExists("Namespace already exists: $target")
+            )
+        }
+        val files = linkedMapOf<WorkspacePath, FileStamp>()
+        var count = 0
+        fun walk(path: WorkspacePath) {
+            require(path.relative.size <= 64) { "Namespace depth limit exceeded: $path" }
+            val root = policy.resolve(path)
+            for (child in operations.list(root).sorted()) {
+                if (closed) throw WorkspaceException(WorkspaceError.WorkspaceClosed())
+                require(++count <= 20_000) { "Namespace entry limit exceeded" }
+                val attr = operations.attributes(child)
+                val next = path.child(child.fileName.toString())
+                if (attr.isSymbolicLink || (!attr.isDirectory && !attr.isRegularFile)) {
+                    throw WorkspaceException(
+                        WorkspaceError.PathRejected("Unsupported namespace entry: $next")
+                    )
+                }
+                if (!Files.isWritable(child))
+                    throw WorkspaceException(WorkspaceError.ReadOnly("Read-only: $next"))
+                if (attr.isDirectory) walk(next) else files[next] = stampOf(policy.resolve(next))
+            }
+        }
+        walk(source)
+        return files
+    }
 
     override fun close() {
         closed = true
@@ -450,40 +520,29 @@ internal class LocalWorkspaceBackend(
         }
 
     private fun <T> submit(block: () -> T): CompletionStage<T> {
-        val result = CompletableFuture<T>()
-        executor.execute {
-            if (closed) {
-                result.completeExceptionally(
-                    WorkspaceException(WorkspaceError.WorkspaceClosed())
-                )
-                return@execute
+        return try {
+            CompletableFuture.supplyAsync(
+                {
+                    if (closed) throw WorkspaceException(WorkspaceError.WorkspaceClosed())
+                    block()
+                },
+                executor,
+            )
+        } catch (_: RejectedExecutionException) {
+            val error = if (closed) {
+                WorkspaceError.WorkspaceClosed()
+            } else {
+                WorkspaceError.Io("Workspace I/O queue is full")
             }
-            try {
-                result.complete(block())
-            } catch (exception: Throwable) {
-                result.completeExceptionally(exception)
-            }
+            CompletableFuture.failedFuture(WorkspaceException(error))
         }
-        return result
     }
 
-    private fun submitResult(block: () -> WriteResult): CompletionStage<WriteResult> {
-        val result = CompletableFuture<WriteResult>()
-        executor.execute {
-            if (closed) {
-                result.complete(failure(WorkspaceError.WorkspaceClosed()))
-                return@execute
-            }
-            try {
-                result.complete(block())
-            } catch (exception: WorkspaceException) {
-                result.complete(failure(exception.error))
-            } catch (exception: Throwable) {
-                result.complete(failure(exception.asWorkspaceFailure()))
-            }
+    private fun submitResult(block: () -> WriteResult): CompletionStage<WriteResult> =
+        submit(block).exceptionally { exception ->
+            val cause = (exception as? CompletionException)?.cause ?: exception
+            failure((cause as? WorkspaceException)?.error ?: cause.asWorkspaceFailure())
         }
-        return result
-    }
 
     companion object {
 
