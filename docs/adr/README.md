@@ -32,6 +32,14 @@ and mark the old ADR as Superseded.
 | [0013](0013-workbench-chrome-and-actions.md)         | Workbench Chrome, Tool Windows, Actions   | Accepted / P5  | Six-zone tool windows, action system, keymap, settings       |
 | [0014](0014-editor-document-view-and-rendering.md)   | Editor Document/View Ownership, Rendering | Accepted / P6  | Shared document undo, per-view state, language module        |
 | [0015](0015-language-engine-and-project-index.md)    | Language Engine, Schema and Project Index | Accepted / P7  | Typed parsers/semantics, in-memory index, runtime snapshots  |
+| [0016](0016-live-workbench-analysis.md)              | Live Workbench Analysis                   | Accepted / P8  | Analysis snapshots and cancellation                          |
+| [0017](0017-workspace-edits.md)                      | Workspace Edits                           | Accepted / P9  | Preview, conflict checks and rollback                        |
+| [0018](0018-integrated-runtime.md)                   | Integrated Runtime                        | Accepted / P11 | Saved validation, reload and execution                       |
+| [0019](0019-remote-workspace-protocol.md)            | Remote Workspace Protocol                 | Accepted / P12 | Authenticated sessions and Paper companion                   |
+| [0020](0020-external-tooling.md)                     | External Tooling                          | Accepted / P13 | CLI, versioned catalogs and stdio LSP                        |
+| [0021](0021-version-profiles.md)                     | Version Profiles                          | Accepted / P13 | Minecraft 26.2 and four build cells                          |
+| [0022](0022-recovery.md)                             | Recovery                                  | Accepted / P14 | Draft recovery and interrupted writes                        |
+| [0023](0023-workbench-plugins.md)                    | Workbench plugins                         | Accepted       | Client providers, extension points and lifecycle             |
 
 ## Decision Rules
 

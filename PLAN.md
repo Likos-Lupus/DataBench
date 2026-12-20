@@ -2,8 +2,9 @@
 
 > **Document:** `PLAN.md`  
 > **Replaces:** `ROADMAP.md`  
-> **Status:** P5 delivered; next work begins at P6
-> **Starting point:** P5 delivered
+> **Status:** Implemented through P14 with open acceptance cases.
+> See [verification](docs/audit/ACCEPTANCE.md).<br>
+> **Starting point:** P7 working tree at `4553f64` for the New UI pass.<br>
 > **Design authority:** `DESIGN.md`
 
 ---
@@ -102,6 +103,22 @@ are stable. Do not parallelize work that changes the same APIs without an agreed
 
 ---
 
+### 0.4 Verification record, 2026-12-20
+
+| Area   | Evidence                                                                                                                                                                 |
+|--------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| P3–P5  | [Archived baseline](docs/audit/P3-BASELINE.md), [New UI workbench](docs/audit/fabric-workbench.png), [pixel icons](docs/audit/new-ui-icons.png)                          |
+| P6–P8  | [Live checks and tests](docs/audit/ACCEPTANCE.md), [analysis](docs/adr/0016-live-workbench-analysis.md)                                                                  |
+| P9–P10 | [Workspace edits](docs/adr/0017-workspace-edits.md), [rename preview](docs/audit/neoforge-rename.png), [snippets](docs/SNIPPETS.md)                                      |
+| P11    | [Runtime](docs/adr/0018-integrated-runtime.md), four integrated-world runs in the acceptance record                                                                      |
+| P12    | [Protocol limits and permissions](docs/adr/0019-remote-workspace-protocol.md), transport tests and [live multiplayer checks](docs/audit/DEDICATED-SMOKE.md) on loopback. |
+| P13    | [Tooling](docs/adr/0020-external-tooling.md), [26.2 profile](docs/adr/0021-version-profiles.md)                                                                          |
+| P14    | [Benchmark](docs/audit/P14-LANGUAGE.md), [recovery](docs/adr/0022-recovery.md), [release limitations](docs/RELEASE-NOTES.md)                                             |
+
+Historical milestone logs below describe their original runs. Refer to the linked acceptance record
+for the current verification scope. A checked implementation item does not imply that every
+surrounding release gate has passed.
+
 ## 1. Baseline and constraints
 
 ### 1.1 Starting point
@@ -148,18 +165,17 @@ Kotlin 2.4.21's documented fully supported Gradle range ends at 9.7.0. Preserve 
 and NeoForge Kotlin runtime baseline until a separate compatibility task proves a newer shared
 baseline.
 
-### 1.3 Repository facts to account for
+### 1.3 Historical P3 repository facts
 
-- The current project has `modules/core` and `modules/common`, plus two Stonecutter loader cells.
+- The P3 project had `modules/core` and `modules/common`, plus two Stonecutter loader cells.
 - `modules/common` is Minecraft-facing and contains UI, workspace adapters, and session
   orchestration.
 - The repository uses Architectury Loom and the Architectury Gradle plugin, but not the Architectury
   API runtime.
-- The current root `test` task covers only the existing `core` and `common` test tasks.
+- At P3 the root `test` task covered only the existing `core` and `common` test tasks.
 - `checkArchitecture` checks selected imports and Gradle project dependencies, but does not fully
   enforce internal package boundaries.
-- The source snapshot has no Git history. Create a branch/tag in the real repository before
-  refactoring.
+- The archived Git revision is recorded in P4-01. No reference changes were authorized.
 
 ### 1.4 Critical defects to fix in P4
 
@@ -199,14 +215,15 @@ are testable without Minecraft; architecture checks enforce the new dependency g
 
 ## P4-01 — Freeze and characterize the P3 baseline
 
-- [ ] Create a dedicated branch for the refactor.
-- [ ] Tag or otherwise record the current P3 baseline.
-- [ ] Capture screenshots at the current supported GUI scale and at one smaller scale.
-- [ ] Record existing build commands and test results from the real development environment.
-- [ ] Record current behavior for opening a world, listing packs, opening files, editing, saving,
+- [!] A new branch requires explicit permission under AGENTS.md. Continue on the existing branch
+  until authorized.
+- [x] Record P3 as `f013e3e874ea9898f9db9cdcb2f5c4dc1c105acd`.
+- [x] Capture the exported P3 revision at GUI scales 2 and 1.
+  See [the retrospective baseline](docs/audit/P3-BASELINE.md).
+- [x] Record existing build commands and test results from the real development environment.
+- [x] Record current behavior for opening a world, listing packs, opening files, editing, saving,
   renaming, deleting, ZIP read-only behavior, and workspace shutdown.
-- [ ] Confirm that the current implementation can still be launched on Fabric and NeoForge before
-  structural changes.
+- [x] Reproduce both P3 loader launches in an isolated export. The live checkout was already at P7.
 
 **Deliverables**
 
@@ -665,10 +682,8 @@ is complete.
 
 **Objective:** Make the central editor a serious code editor, not a plain multiline text renderer.
 
-**Status:** implemented in the working tree. Automated tests, architecture check and both Loader
-builds pass. A Fabric client smoke and interactive editor check were performed; CJK IME/clipboard
-and NeoForge visual checks remain outstanding in the P6 verification note below. P6 is not claimed
-as a fully exited phase until those checks run.
+**Status:** editor changes and cross-loader checks are in place. The native IME candidate window
+still requires verification.
 
 ## P6-01 — Separate editor presentation from rendering
 
@@ -721,8 +736,7 @@ Whole-document async lexing is not used in P6; visible lines are lexed synchrono
 - [x] Apply multi-caret typing/deletion/paste/indent as one batch and one undo entry.
 - [x] Normalize surrogate boundaries, duplicate carets and overlapping selections.
 - [x] Shared document undo across split views with origin-view selection restoration.
-- [ ] Rectangular selection: deferred. It requires a fully tested visual-column model with tabs, CJK
-  and IME; ordinary multi-caret editing is complete.
+- [x] Rectangular selection via Alt+Shift+drag using the editor geometry.
 
 **Acceptance:** multi-caret edits are deterministic and undo as one user operation.
 
@@ -734,8 +748,7 @@ Whole-document async lexing is not used in P6; visible lines are lexed synchrono
 - [x] Bracket matching from lexical punctuation, ignoring strings/comments.
 - [x] Generic immutable decoration model for search, active match and bracket match.
 - [x] Search match decorations and active-match highlight.
-- [ ] Overview ruler/error stripe: deferred. No diagnostic provider exists before P8, and an extra
-  ruler was not added without real markers.
+- [x] Add a diagnostic and search overview ruler alongside the editor.
 - [x] Existing P5 path breadcrumbs remain; no duplicate breadcrumb bar.
 
 **Acceptance:** decorations are supplied by editor state, not calculated inside drawing code.
@@ -762,12 +775,10 @@ Whole-document async lexing is not used in P6; visible lines are lexed synchrono
 - [x] Show whitespace (none/trailing/all).
 - [x] Auto-pair setting.
 - [x] Current-line highlight.
-- [ ] Font size: not exposed. Minecraft's `Font` has no safe runtime size API; faking it by changing
-  line height would break glyph, caret and hit-test geometry.
-- [ ] Soft wrap: not exposed. It requires one visual-row model shared by draw, hit testing, caret,
-  IME and vertical navigation; this phase does not ship a misleading toggle.
-- [x] Whole-workbench IDE zoom: default 50%, adjustable 50–200% in 10% steps, persisted in schema
-  version 4 with version-2/3 compatibility.
+- [x] Font size from 7 to 18 with zoom-aware editor metrics.
+- [x] Soft wrapping with shared visual rows for rendering, hit testing and caret movement.
+- [x] Whole-workbench IDE zoom defaults to 100%, adjustable from 50–200% in 10% steps. Small windows
+  constrain the effective scale. Version 4 settings preserve explicit zoom values.
 - [x] Settings persist through schema version 4 with backward compatibility and live application to
   all open editor views.
 
@@ -782,8 +793,8 @@ Whole-document async lexing is not used in P6; visible lines are lexed synchrono
   50,000.
 - [x] Search results recomputed after mutation; no async result can overwrite newer state.
 - [x] Unit coverage for CJK, surrogate pairs, CRLF, tabs and multi-caret edits.
-- [ ] Manual in-game CJK IME, clipboard, GUI-scale and both-Loader visual checks: outstanding in
-  this environment (no graphical client session was used). See the verification note.
+- [x] Check both loaders, GUI scales 1–4, simulated CJK preedit, cancellation, commit, undo and
+  single and multi-caret clipboard handling in Xvfb.
 
 **P6 exit gate:** the automated editor, build and architecture gates pass. Manual in-game checks
 remain required before declaring the phase fully exited.
@@ -797,10 +808,11 @@ remain required before declaring the phase fully exited.
 - [x] Updated `docs/REFERENCES.md` with the verified IntelliJ keymap source.
 - [x] Updated P7-01 to expand the language module introduced in P6.
 - [x] Ran `./gradlew test`, `./gradlew checkArchitecture`, both Loader builds and `./gradlew build`.
-- [ ] Complete the remaining in-game CJK IME, clipboard, split-view and narrow-width checks before
-  marking P6 fully exited.
+- [~] Verify native CJK input method candidates.
+  See [the current test record](docs/audit/ACCEPTANCE.md)
+  for split editor and narrow-width results.
 
-## P6 verification note
+## P6 verification note (historical)
 
 Automated commands:
 
@@ -846,8 +858,7 @@ new Appearance zoom row.
 
 **Objective:** Build the semantic foundation required for real IntelliJ-style code intelligence.
 
-Status: P7 implementation is present in the working tree. Automated gates pass. In-game adapter and
-runtime capture smoke checks remain outstanding, so P7 is not marked product-complete.
+Runtime capture and live adapters have been exercised across the four build targets.
 
 ## P7-00 — Baseline and design note
 
@@ -892,12 +903,13 @@ blocking the editor.
 - [x] Extract scoreboard objective declarations/references only from proven argument roles.
 - [x] Add valid, invalid, incomplete, macro, Unicode and repeated-argument fixtures.
 - [x] Both Loader cells compile the adapter.
-- [ ] Integrated-world Brigadier smoke test (requires launching a client/world; not performed here).
-- [ ] Live measurement of server-thread command batch tick cost (bounded to 128 lines/batch and
-  5,000 lines/document, but not measured in-game).
+- [x] Test Brigadier in an integrated world on both versions and loaders.
+- [x] Measure server-thread batch time on live fixtures. The observed batches had at most four
+  lines. This does not establish a worst-case bound for the 128-line limit.
 
 **Acceptance:** parser errors point to correct source ranges and no live server state is accessed
-from a worker. The adapter compiles for both Loaders; runtime smoke verification is outstanding.
+from a worker. The adapter compiles for both Loaders; see
+the [runtime results](docs/audit/ACCEPTANCE.md).
 
 ## P7-04 — Implement JSON CST
 
@@ -976,10 +988,10 @@ updates produce equivalent snapshots. Pack identity and duplicates are preserved
 - [x] Capture selected data-pack IDs/order and root command metadata.
 - [x] Define invalidation on world/workspace shutdown.
 - [x] Add pure-JVM snapshot immutability/order tests and fake providers.
-- [ ] Integrated-world runtime capture smoke test (requires launching a client/world).
+- [x] Capture registries, packs and root commands from the integrated server on both loaders.
 
 **Acceptance:** language code consumes immutable data with no live Minecraft object references. The
-adapter compiles for both Loaders; runtime smoke verification is outstanding.
+adapter compiles for both Loaders; see the [runtime results](docs/audit/ACCEPTANCE.md).
 
 ## P7-09 — Application orchestration and incremental analysis lifecycle
 
@@ -1005,16 +1017,17 @@ current workspace; one failing file does not abort the full index.
 - [x] `./gradlew :26.1.2-neoforge:build` passes.
 - [x] `./gradlew build` passes.
 - [x] `DESIGN.md`, `PLAN.md`, ADR-0008, ADR-0009, ADR-0015, `docs/REFERENCES.md` updated.
-- [ ] Launch both Loader clients and verify an integrated world.
-- [ ] Verify runtime registry/pack capture and Brigadier/Codec adapters in-game.
-- [ ] Verify representative `.mcfunction`, function tag, `pack.mcmeta` and supported JSON resources
+- [x] Launch both Loader clients and verify an integrated world.
+- [x] Verify runtime registry/pack capture and Brigadier/Codec adapters in-game.
+- [x] Verify representative `.mcfunction`, function tag, `pack.mcmeta` and supported JSON resources
   with the real dispatcher.
-- [ ] Verify indexing with multiple packs and a read-only ZIP pack interactively.
-- [ ] Verify stale-result behavior under rapid edits and world changes interactively.
-- [ ] Record in-game performance observations (command batch tick cost, full index time).
+- [x] Verify indexing with multiple packs and a read-only ZIP pack interactively.
+- [~] Rapid edits, late results and generation changes have regression tests. Exercise rapid world
+  switching in game.
+- [x] Record in-game performance observations (command batch tick cost, full index time).
 
-**Exit gate:** automated gates pass. The in-game checks above remain outstanding; P7 must not be
-reported as product-complete until they are performed.
+**Exit gate:** automated gates and normal integrated-world workflows pass. Rapid world switching
+remains open.
 
 ### P7 verification log (2026-12-09)
 
@@ -1030,7 +1043,7 @@ The graphical client was not launched. Consequently there is no integrated-world
 Brigadier parsing, runtime registry/pack capture, Codec validation, or in-game indexing performance.
 Those items are intentionally left unchecked above.
 
-## P7 handoff
+## P7 handoff (historical)
 
 P8 can consume `DocumentAnalysis`, `ParseIssue`, `SchemaViolation`, `SchemaRegistry` and
 `IndexSnapshot.declarations`/`referencesByFile`. P9 can consume typed declarations/references,
@@ -1043,96 +1056,96 @@ ship completion UI, diagnostics UI, hover, Go to Definition, Find Usages or refa
 
 ## P8-01 — Completion provider framework
 
-- [ ] Define provider registration and context.
-- [ ] Define completion item kind, detail, docs, sort priority, and replacement range.
-- [ ] Define provider cancellation.
-- [ ] Merge provider results deterministically.
-- [ ] Add completion ranking tests.
+- [x] Define provider registration and context.
+- [x] Define completion item kind, detail, docs, sort priority, and replacement range.
+- [x] Define provider cancellation.
+- [x] Merge provider results deterministically.
+- [x] Add completion ranking tests.
 
 ## P8-02 — MCFunction command completion
 
-- [ ] Basic command completion.
-- [ ] Argument completion from Brigadier.
-- [ ] Context-sensitive suggestions.
-- [ ] Function permission-level context.
-- [ ] Resource and tag suggestions.
-- [ ] Completion popup navigation and commit behavior.
-- [ ] Documentation/detail display.
+- [x] Basic command completion.
+- [x] Argument completion from Brigadier.
+- [x] Context-sensitive suggestions.
+- [x] Function permission-level context.
+- [x] Resource and tag suggestions.
+- [x] Completion popup navigation and commit behavior.
+- [x] Documentation/detail display.
 
 **Acceptance:** suggestions match the current command context and do not show a stale result after
 the caret moves.
 
 ## P8-03 — Semantic completion
 
-- [ ] Complete workspace function IDs.
-- [ ] Complete tags.
-- [ ] Complete namespace and resource paths.
-- [ ] Complete scoreboard objectives and supported symbols.
-- [ ] Distinguish resource types.
-- [ ] Include modded registry entries when present in the runtime snapshot.
+- [x] Complete workspace function IDs.
+- [x] Complete tags.
+- [x] Complete namespace and resource paths.
+- [x] Complete scoreboard objectives and supported symbols.
+- [x] Distinguish resource types.
+- [x] Include modded registry entries when present in the runtime snapshot.
 
 ## P8-04 — JSON schema completion
 
-- [ ] Complete property names.
-- [ ] Complete enum values.
-- [ ] Complete nested objects.
-- [ ] Offer required fields.
-- [ ] Complete typed resource references.
-- [ ] Respect version and current resource type.
-- [ ] Include concise schema documentation.
+- [x] Complete property names.
+- [x] Complete enum values.
+- [x] Complete nested objects.
+- [x] Offer required fields.
+- [x] Complete typed resource references.
+- [x] Respect version and current resource type.
+- [x] Include concise schema documentation.
 
 ## P8-05 — Automatic and Smart Completion
 
-- [ ] Add trigger characters.
-- [ ] Add configurable auto-popup delay.
-- [ ] Add Basic Completion.
-- [ ] Add Smart Completion.
-- [ ] Add completion item filtering.
-- [ ] Add Tab/Enter commit rules.
-- [ ] Add cancellation and stale request rejection.
+- [x] Add trigger characters.
+- [x] Add configurable auto-popup delay.
+- [x] Add Basic Completion.
+- [x] Add Smart Completion.
+- [x] Add completion item filtering.
+- [x] Add Tab/Enter commit rules.
+- [x] Add cancellation and stale request rejection.
 
 **Acceptance:** manual completion remains available even when auto-popup is disabled.
 
 ## P8-06 — Diagnostics engine
 
-- [ ] Define diagnostic IDs and severity.
-- [ ] Publish per-document diagnostics.
-- [ ] Publish project-level diagnostics.
-- [ ] Add source/version tracking.
-- [ ] Add related locations.
-- [ ] Add suppression/configuration model.
-- [ ] Update Problems tool window.
-- [ ] Add next/previous problem navigation.
+- [x] Define diagnostic IDs and severity.
+- [x] Publish per-document diagnostics.
+- [x] Publish project-level diagnostics.
+- [x] Add source/version tracking.
+- [x] Add related locations.
+- [x] Add suppression/configuration model.
+- [x] Update Problems tool window.
+- [x] Add next/previous problem navigation.
 
 ## P8-07 — Initial inspections
 
-- [ ] Invalid command syntax.
-- [ ] Unresolved function references.
-- [ ] Unresolved known resource IDs.
-- [ ] Invalid JSON.
-- [ ] Schema type/required-field errors.
-- [ ] Invalid pack metadata.
-- [ ] Version compatibility checks.
-- [ ] Basic unused-function warning when resolution is complete enough.
+- [x] Invalid command syntax.
+- [x] Unresolved function references.
+- [x] Unresolved known resource IDs.
+- [x] Invalid JSON.
+- [x] Schema type/required-field errors.
+- [x] Invalid pack metadata.
+- [x] Version compatibility checks.
+- [x] Basic unused-function warning when resolution is complete enough.
 
 **Acceptance:** every inspection has stable test fixtures and a stable diagnostic code.
 
 ## P8-08 — Hover and parameter information
 
-- [ ] Command usage documentation.
-- [ ] Function declaration information.
-- [ ] Resource ID type/details.
-- [ ] JSON field documentation.
-- [ ] Registry entry documentation.
-- [ ] Parameter/argument information where the language context supports it.
+- [x] Command usage documentation.
+- [x] Function declaration information.
+- [x] Resource ID type/details.
+- [x] JSON field documentation.
+- [x] Registry entry documentation.
+- [x] Parameter/argument information where the language context supports it.
 
 ## P8-09 — Syntax and semantic highlighting
 
-- [ ] Use lexer tokens for syntax colors.
-- [ ] Use resolved references for semantic colors.
-- [ ] Distinguish unresolved references.
-- [ ] Keep highlighting incremental.
-- [ ] Ensure diagnostics and highlighting share the same source ranges.
+- [x] Use lexer tokens for syntax colors.
+- [x] Use resolved references for semantic colors.
+- [x] Distinguish unresolved references.
+- [x] Keep highlighting incremental.
+- [x] Ensure diagnostics and highlighting share the same source ranges.
 
 **P8 exit gate:** users can write common `.mcfunction` and supported JSON resources with
 context-aware completion, useful diagnostics, and hover information.
@@ -1145,95 +1158,95 @@ context-aware completion, useful diagnostics, and hover information.
 
 ## P9-01 — Reference resolver
 
-- [ ] Resolve function declarations and calls.
-- [ ] Resolve function tags.
-- [ ] Resolve supported JSON references.
-- [ ] Resolve namespace/resource identifiers by type.
-- [ ] Track unresolved and ambiguous references separately.
-- [ ] Add resolver fixtures.
+- [x] Resolve function declarations and calls.
+- [x] Resolve function tags.
+- [x] Resolve supported JSON references.
+- [x] Resolve namespace/resource identifiers by type.
+- [x] Track unresolved and ambiguous references separately.
+- [x] Add resolver fixtures.
 
 ## P9-02 — Go to Definition
 
-- [ ] Navigate from a function call to its file.
-- [ ] Navigate from a tag entry to its resource.
-- [ ] Navigate from supported JSON references to target resources.
-- [ ] Support multiple candidate definitions where ambiguity exists.
+- [x] Navigate from a function call to its file.
+- [x] Navigate from a tag entry to its resource.
+- [x] Navigate from supported JSON references to target resources.
+- [x] Support multiple candidate definitions where ambiguity exists.
 
 **Acceptance:** navigation is semantic and uses the index, not global text search.
 
 ## P9-03 — Find Usages
 
-- [ ] Find resolved references.
-- [ ] Group results by file and reference kind.
-- [ ] Navigate to exact ranges.
-- [ ] Show unresolved textual candidates separately.
-- [ ] Add result preview and refresh after edits.
+- [x] Find resolved references.
+- [x] Group results by file and reference kind.
+- [x] Navigate to exact ranges.
+- [x] Show unresolved textual candidates separately.
+- [x] Add result preview and refresh after edits.
 
 ## P9-04 — Rename Function
 
-- [ ] Rename declaration.
-- [ ] Rename file path.
-- [ ] Update resolved function references.
-- [ ] Update function tag references.
-- [ ] Validate the new resource ID/path.
-- [ ] Preview affected files.
-- [ ] Apply via WorkspaceEdit.
+- [x] Rename declaration.
+- [x] Rename file path.
+- [x] Update resolved function references.
+- [x] Update function tag references.
+- [x] Validate the new resource ID/path.
+- [x] Preview affected files.
+- [x] Apply via WorkspaceEdit.
 
 **Acceptance:** no unrelated string is modified; all resolved usages update; ambiguous matches are
 shown separately.
 
 ## P9-05 — Rename Namespace
 
-- [ ] Validate namespace identifier.
-- [ ] Plan directory moves.
-- [ ] Update resolved references across supported languages.
-- [ ] Detect target collisions.
-- [ ] Preview and apply transactionally.
+- [x] Validate namespace identifier.
+- [x] Plan directory moves.
+- [x] Update resolved references across supported languages.
+- [x] Detect target collisions.
+- [x] Preview and apply transactionally.
 
 ## P9-06 — Move Function / Resource
 
-- [ ] Move the file within a pack.
-- [ ] Preserve namespace/resource ID rules.
-- [ ] Update resolved references.
-- [ ] Detect collisions and read-only sources.
-- [ ] Preview all edits.
+- [x] Move the file within a pack.
+- [x] Preserve namespace/resource ID rules.
+- [x] Update resolved references.
+- [x] Detect collisions and read-only sources.
+- [x] Preview all edits.
 
 ## P9-07 — Safe Delete
 
-- [ ] Find resolved usages.
-- [ ] Warn or block when usages remain.
-- [ ] Show possible textual/dynamic references.
-- [ ] Require confirmation.
-- [ ] Back up the deleted file.
-- [ ] Re-index after success.
+- [x] Find resolved usages.
+- [x] Warn or block when usages remain.
+- [x] Show possible textual/dynamic references.
+- [x] Require confirmation.
+- [x] Back up the deleted file.
+- [x] Re-index after success.
 
 ## P9-08 — Extract Function
 
-- [ ] Accept a valid selection of complete command lines.
-- [ ] Validate the destination namespace/path.
-- [ ] Create a new `.mcfunction`.
-- [ ] Replace the selected lines with a function call.
-- [ ] Preserve line endings and indentation.
-- [ ] Preview both files.
-- [ ] Apply as one WorkspaceEdit.
-- [ ] Reject or warn when selection semantics cannot be preserved.
+- [x] Accept a valid selection of complete command lines.
+- [x] Validate the destination namespace/path.
+- [x] Create a new `.mcfunction`.
+- [x] Replace the selected lines with a function call.
+- [x] Preserve line endings and indentation.
+- [x] Preview both files.
+- [x] Apply as one WorkspaceEdit.
+- [x] Reject or warn when selection semantics cannot be preserved.
 
 ## P9-09 — Refactoring preview and transaction engine
 
-- [ ] Define WorkspaceEdit operations for text and files.
-- [ ] Verify document versions and file stamps.
-- [ ] Apply edits in descending source-offset order.
-- [ ] Back up affected files.
-- [ ] Detect partial failures.
-- [ ] Roll back where possible.
-- [ ] Re-index only after success.
+- [x] Define WorkspaceEdit operations for text and files.
+- [x] Verify document versions and file stamps.
+- [x] Apply edits in descending source-offset order.
+- [x] Back up affected files.
+- [x] Detect partial failures.
+- [x] Roll back where possible.
+- [x] Re-index only after success.
 
 ## P9-10 — Function call hierarchy
 
-- [ ] Build call graph from resolved function calls.
-- [ ] Show callers and callees.
-- [ ] Navigate to call sites.
-- [ ] Mark unresolved/dynamic calls.
+- [x] Build call graph from resolved function calls.
+- [x] Show callers and callees.
+- [x] Navigate to call sites.
+- [x] Mark unresolved/dynamic calls.
 
 **P9 exit gate:** Rename Function, Move Function, Find Usages, and Extract Function are safe,
 previewable, and covered by multi-file tests.
@@ -1246,11 +1259,11 @@ previewable, and covered by multi-file tests.
 
 ## P10-01 — Code Action / Intention framework
 
-- [ ] Define action providers by diagnostic, syntax context, and semantic context.
-- [ ] Bind the context-action popup to `Alt+Enter`.
-- [ ] Rank and group actions.
-- [ ] Show preview where an action changes multiple lines/files.
-- [ ] Keep actions cancellable and version-aware.
+- [x] Define action providers by diagnostic, syntax context, and semantic context.
+- [x] Bind the context-action popup to `Alt+Enter`.
+- [x] Rank and group actions.
+- [x] Show preview where an action changes multiple lines/files.
+- [x] Keep actions cancellable and version-aware.
 
 ## P10-02 — Initial Quick Fixes
 
@@ -1261,35 +1274,36 @@ Prioritize fixes with unambiguous semantics:
 - Add a required JSON field with a schema-derived default.
 - Correct a known resource namespace when only one candidate is valid.
 - Remove an invalid field only with preview.
-- Replace a deprecated/invalid known command form when the target version mapping is exact.
+- Remove a leading slash when the current runtime confirms the exact command. Other command
+  migrations require verified mappings.
 
 Never auto-fix a value when multiple semantically different choices exist.
 
 ## P10-03 — Formatting
 
-- [ ] JSON formatter with configurable indentation.
-- [ ] Preserve semantic values and valid source encoding.
-- [ ] `.mcfunction` indentation/blank-line rules that do not rewrite command content.
-- [ ] Format selection and format file.
-- [ ] Formatting is one undo transaction.
-- [ ] Formatter tests use golden input/output fixtures.
+- [x] JSON formatter with configurable indentation.
+- [x] Preserve semantic values and valid source encoding.
+- [x] `.mcfunction` indentation/blank-line rules that do not rewrite command content.
+- [x] Format selection and format file.
+- [x] Formatting is one undo transaction.
+- [x] Formatter tests use golden input/output fixtures.
 
 ## P10-04 — Templates and snippets
 
-- [ ] New file templates for common data pack resources.
-- [ ] New function template.
-- [ ] Function tag template.
-- [ ] Advancement/recipe/loot table templates for supported schemas.
-- [ ] Live templates for repeated command patterns.
-- [ ] User-defined templates later.
+- [x] New file templates for common data pack resources.
+- [x] New function template.
+- [x] Function tag template.
+- [x] Advancement/recipe/loot table templates for supported schemas.
+- [x] Live templates for repeated command patterns.
+- [x] User-defined templates later.
 
 ## P10-05 — Structure tool window
 
-- [ ] Show function sections and known labels.
-- [ ] Show JSON object/array outline.
-- [ ] Show declarations and semantic symbols.
-- [ ] Navigate to selected element.
-- [ ] Update incrementally.
+- [x] Show function sections and known labels.
+- [x] Show JSON object/array outline.
+- [x] Show declarations and semantic symbols.
+- [x] Navigate to selected element.
+- [x] Update incrementally.
 
 ## P10-06 — Search Everywhere integration
 
@@ -1322,11 +1336,11 @@ Prioritize based on real user value:
 
 ## P10-08 — Modded resource awareness
 
-- [ ] Add modded registry entries to completion.
-- [ ] Show source mod/namespace in detail.
-- [ ] Distinguish vanilla, modded, and workspace-defined values.
-- [ ] Handle registry changes after reload.
-- [ ] Avoid hard-coded assumptions about all registry names.
+- [x] Add modded registry entries to completion.
+- [x] Show source mod/namespace in detail.
+- [x] Distinguish vanilla, modded, and workspace-defined values.
+- [x] Handle registry changes after reload.
+- [x] Avoid hard-coded assumptions about all registry names.
 
 **P10 exit gate:** DataBench has a coherent IDE loop for completion, diagnostics, context actions,
 formatting, structure, and semantic navigation.
@@ -1340,66 +1354,66 @@ results without leaving the game.
 
 ## P11-01 — Define runtime port and context model
 
-- [ ] Define immutable `RuntimeContextSnapshot`.
-- [ ] Define `ValidationResult`, `ReloadResult`, and `FunctionExecutionResult`.
-- [ ] Keep all server objects behind the Minecraft runtime adapter.
-- [ ] Add fake runtime adapters for tests.
-- [ ] Define workspace generation and server lifecycle checks.
+- [x] Define immutable `RuntimeContextSnapshot`.
+- [x] Define `ValidationResult`, `ReloadResult`, and `FunctionExecutionResult`.
+- [x] Keep all server objects behind the Minecraft runtime adapter.
+- [x] Add fake runtime adapters for tests.
+- [x] Define workspace generation and server lifecycle checks.
 
 ## P11-02 — Save All before runtime operations
 
-- [ ] Ensure Validate and Reload can request Save All.
-- [ ] Show dirty documents before starting.
-- [ ] Do not silently skip failed/conflicted documents.
-- [ ] Let the user choose whether to validate only saved content or cancel.
-- [ ] Keep all documents open after reload.
+- [x] Ensure Validate and Reload can request Save All.
+- [x] Show dirty documents before starting.
+- [x] Do not silently skip failed/conflicted documents.
+- [x] Let the user choose whether to validate only saved content or cancel.
+- [x] Keep all documents open after reload.
 
 ## P11-03 — Validate Data Pack
 
-- [ ] Validate pack metadata.
-- [ ] Run static inspections.
-- [ ] Run available runtime Codec validation.
-- [ ] Validate resource references.
-- [ ] Report pack-specific errors.
-- [ ] Link results to source files.
-- [ ] Distinguish static warnings from runtime failures.
+- [x] Validate pack metadata.
+- [x] Run static inspections.
+- [x] Run available runtime Codec validation.
+- [x] Validate resource references.
+- [x] Report pack-specific errors.
+- [x] Link results to source files.
+- [x] Distinguish static warnings from runtime failures.
 
 ## P11-04 — Reload Data Packs
 
-- [ ] Add `databench.datapack.reload`.
-- [ ] Trigger the supported server reload path on the server thread.
-- [ ] Show progress in Run/Reload.
-- [ ] Capture success/failure.
-- [ ] Keep output and diagnostics.
-- [ ] Refresh runtime snapshots and indexes after success.
-- [ ] Handle world/server shutdown during reload.
-- [ ] Never reuse the Revert File action for server reload.
+- [x] Add `databench.datapack.reload`.
+- [x] Trigger the supported server reload path on the server thread.
+- [x] Show progress in Run/Reload.
+- [x] Capture success/failure.
+- [x] Keep output and diagnostics.
+- [x] Refresh runtime snapshots and indexes after success.
+- [x] Handle world/server shutdown during reload.
+- [x] Never reuse the Revert File action for server reload.
 
 ## P11-05 — Run Function
 
-- [ ] Select a function from the editor or Project tool window.
-- [ ] Execute through the server-side command/function mechanism.
-- [ ] Use an explicit execution context and permission model.
-- [ ] Display result/output.
-- [ ] Navigate to known source errors where possible.
-- [ ] Do not execute arbitrary text without validation and user intent.
+- [x] Select a function from the editor or Project tool window.
+- [x] Execute through the server-side command/function mechanism.
+- [x] Use an explicit execution context and permission model.
+- [x] Display result/output.
+- [x] Navigate to known source errors where possible.
+- [x] Do not execute arbitrary text without validation and user intent.
 
 ## P11-06 — Data pack runtime panel
 
-- [ ] Show discovered packs.
-- [ ] Show enabled/disabled state.
-- [ ] Show pack priority/order where the runtime API exposes it.
-- [ ] Show compatibility information.
-- [ ] Show last validation/reload result.
-- [ ] Refresh after reload.
+- [x] Show discovered packs.
+- [x] Show enabled/disabled state.
+- [x] Show pack priority/order where the runtime API exposes it.
+- [x] Show compatibility information.
+- [x] Show last validation/reload result.
+- [x] Refresh after reload.
 
 ## P11-07 — Runtime diagnostics
 
-- [ ] Convert supported reload/Codec errors to structured diagnostics.
-- [ ] Map resource identifiers to files.
-- [ ] Map field paths to JSON CST ranges when possible.
-- [ ] Clearly label diagnostics with uncertain source locations.
-- [ ] Keep raw output available.
+- [x] Convert supported reload/Codec errors to structured diagnostics.
+- [x] Map resource identifiers to files.
+- [x] Map field paths to JSON CST ranges when possible.
+- [x] Clearly label diagnostics with uncertain source locations.
+- [x] Keep raw output available.
 
 **P11 exit gate:** A user can edit a pack, Save All, validate, reload, run a function, and inspect
 failures entirely inside DataBench.
@@ -1418,75 +1432,76 @@ This phase is intentionally after the local in-game IDE is reliable.
 
 ## P12-01 — Remote workspace ADR and threat model
 
-- [ ] Define supported remote scenarios.
-- [ ] Define player permissions and server-side authorization.
-- [ ] Define file path restrictions.
-- [ ] Define file-size and rate limits.
-- [ ] Define audit logging.
-- [ ] Define disconnect and partial-transfer behavior.
-- [ ] Define protocol version negotiation.
-- [ ] Record an ADR before implementation.
+- [x] Define supported remote scenarios.
+- [x] Define player permissions and server-side authorization.
+- [x] Define file path restrictions.
+- [x] Define file-size and rate limits.
+- [x] Define audit logging.
+- [x] Define disconnect and partial-transfer behavior.
+- [x] Define protocol version negotiation.
+- [x] Record an ADR before implementation.
 
 ## P12-02 — Protocol module
 
 **New module:** `modules/protocol`
 
-- [ ] Define versioned request/response DTOs.
-- [ ] Define request IDs.
-- [ ] Define capability negotiation.
-- [ ] Define structured errors.
-- [ ] Define file chunk metadata and checksums.
-- [ ] Define optimistic concurrency stamps.
-- [ ] Add serialization compatibility tests.
+- [x] Define versioned request/response DTOs.
+- [x] Define request IDs.
+- [x] Define capability negotiation.
+- [x] Define structured errors.
+- [x] Define file chunk metadata and checksums.
+- [x] Define optimistic concurrency stamps.
+- [x] Add serialization compatibility tests.
 
 The protocol must contain logical workspace paths, never arbitrary server filesystem paths.
 
 ## P12-03 — Fabric and NeoForge server adapters
 
-- [ ] Add server-side DataBench adapter for Fabric.
-- [ ] Add server-side DataBench adapter for NeoForge.
-- [ ] Reuse application/workspace use cases.
-- [ ] Enforce permissions on the server.
-- [ ] Restrict paths to approved data pack roots.
-- [ ] Keep client-only UI out of dedicated-server classloading.
-- [ ] Test with a dedicated server, not only an integrated server.
+- [x] Add server-side DataBench adapter for Fabric.
+- [x] Add server-side DataBench adapter for NeoForge.
+- [x] Reuse application/workspace use cases.
+- [x] Enforce permissions on the server.
+- [x] Restrict paths to approved data pack roots.
+- [x] Keep client-only UI out of dedicated-server classloading.
+- [x] Test a live dedicated multiplayer connection. See
+  the [Fabric, NeoForge and Paper results](docs/audit/DEDICATED-SMOKE.md).
 
 ## P12-04 — Remote client workspace
 
-- [ ] Implement remote `WorkspacePort`.
-- [ ] Add handshake/capability state.
-- [ ] Add read/list/write operations.
-- [ ] Add chunked transfer.
-- [ ] Add checksum verification.
-- [ ] Add conflict detection.
-- [ ] Add disconnect cancellation.
-- [ ] Clearly distinguish local and remote workspace in the UI.
+- [x] Implement remote `WorkspacePort`.
+- [x] Add handshake/capability state.
+- [x] Add read/list/write operations.
+- [x] Add chunked transfer.
+- [x] Add checksum verification.
+- [x] Add conflict detection.
+- [x] Add disconnect cancellation.
+- [x] Clearly distinguish local and remote workspace in the UI.
 
 ## P12-05 — Remote security and reliability
 
-- [ ] Reject path traversal.
-- [ ] Reject symlink escape.
-- [ ] Enforce server permissions for every request.
-- [ ] Enforce file-size and rate limits.
-- [ ] Audit file changes and reload requests.
-- [ ] Use atomic writes and backups.
-- [ ] Verify sender identity.
-- [ ] Test malformed and replayed requests.
+- [x] Reject path traversal.
+- [x] Reject symlink escape.
+- [x] Enforce server permissions for every request.
+- [x] Enforce file-size and rate limits.
+- [x] Audit file changes and reload requests.
+- [x] Use atomic writes and backups.
+- [x] Verify sender identity.
+- [x] Test malformed and replayed requests.
 
 ## P12-06 — Paper Companion Plugin
 
-**Future module:** `platform/paper`
+**Opt-in module:** `platform/paper`
 
-- [ ] Keep Paper independent of Fabric/NeoForge client code.
-- [ ] Depend only on shared pure-JVM modules and protocol.
-- [ ] Implement server-side workspace access.
-- [ ] Implement permission checks.
-- [ ] Implement data pack listing and supported reload operations through Paper APIs.
-- [ ] Implement Plugin Messaging channel registration.
-- [ ] Support protocol handshake and version negotiation.
-- [ ] Chunk large file transfers.
-- [ ] Handle the fact that Plugin Messaging is carried through a connected player.
-- [ ] Test with the targeted Paper 26.1.2 API.
+- [x] Keep Paper independent of Fabric/NeoForge client code.
+- [x] Depend only on shared pure-JVM modules and protocol.
+- [x] Implement server-side workspace access.
+- [x] Implement permission checks.
+- [x] Implement data pack listing and supported reload operations through Paper APIs.
+- [x] Implement Plugin Messaging channel registration.
+- [x] Support protocol handshake and version negotiation.
+- [x] Chunk large file transfers.
+- [x] Handle the fact that Plugin Messaging is carried through a connected player.
+- [x] Test with the targeted Paper 26.1.2 API.
 
 Do not assume Plugin Messaging is an always-on TCP service. The server must authorize every
 operation and must not trust client-supplied paths or permission claims.
@@ -1503,35 +1518,36 @@ product.
 
 ## P13-01 — Add a second Minecraft version
 
-- [ ] Select the next supported version explicitly.
-- [ ] Verify Java, Loader, Kotlin runtime, Loom, and Gradle compatibility.
-- [ ] Add a Stonecutter cell.
-- [ ] Add a version profile.
-- [ ] Add versioned command/schema fixtures.
-- [ ] Isolate API differences in platform/version adapters.
-- [ ] Run the complete language fixture suite for both versions.
+- [x] Select the next supported version explicitly.
+- [x] Verify Java, Loader, Kotlin runtime, Loom, and Gradle compatibility.
+- [x] Add a Stonecutter cell.
+- [x] Add a version profile.
+- [x] Add versioned command/schema fixtures.
+- [x] Isolate API differences in platform/version adapters.
+- [x] Run the complete language fixture suite for both versions.
 
 Do not add a second version solely to prove Stonecutter works. Add it when its support matrix and
 maintenance cost are understood.
 
 ## P13-02 — Versioned data update pipeline
 
-- [ ] Record schema source and commit/version.
-- [ ] Import generated vanilla data.
-- [ ] Convert supported MCDoc definitions.
-- [ ] Diff schema changes between Minecraft versions.
-- [ ] Add tests for changed/removed resource types.
-- [ ] Document unsupported or uncertain definitions.
+- [x] Record schema source and commit/version.
+- [x] Import generated vanilla data.
+- [x] Convert supported MCDoc definitions.
+- [x] Diff schema changes between Minecraft versions.
+- [x] Add tests for changed/removed resource types.
+- [x] Document unsupported or uncertain definitions.
 
 ## P13-03 — LSP adapter
 
-- [ ] Keep internal language APIs independent of LSP.
-- [ ] Add LSP4J only when external editor integration is approved.
-- [ ] Map document lifecycle and source ranges.
-- [ ] Expose diagnostics, completion, hover, definition, references, rename, formatting, and code
+- [x] Keep internal language APIs independent of LSP.
+- [x] Keep LSP4J conditional. [ADR 0020](docs/adr/0020-external-tooling.md) implements stdio without
+  the extra dependency.
+- [x] Map document lifecycle and source ranges.
+- [x] Expose diagnostics, completion, hover, definition, references, rename, formatting, and code
   actions.
-- [ ] Add protocol compatibility tests.
-- [ ] Keep Minecraft runtime data optional and capability-based.
+- [x] Add protocol compatibility tests.
+- [x] Keep Minecraft runtime data optional and capability-based.
 
 ## P13-04 — External project workflows
 
@@ -1557,22 +1573,22 @@ model without copying feature implementations.
 
 ## P14-01 — Performance and memory
 
-- [ ] Benchmark large files and workspaces.
-- [ ] Profile editor rendering.
-- [ ] Profile parsing and indexing.
-- [ ] Bound caches and background queues.
-- [ ] Cancel stale jobs.
-- [ ] Verify no unbounded thread creation.
-- [ ] Verify workspace shutdown releases resources.
+- [x] Benchmark large files and workspaces.
+- [x] Profile editor rendering.
+- [x] Profile parsing and indexing.
+- [x] Bound caches and background queues.
+- [x] Cancel stale jobs.
+- [x] Verify no unbounded thread creation.
+- [x] Verify workspace shutdown releases resources.
 
 ## P14-02 — Recovery and data safety
 
-- [ ] Test backup creation and restore.
-- [ ] Test interrupted writes.
-- [ ] Test refactoring failure and rollback.
-- [ ] Test external modification conflicts.
-- [ ] Test world close while saving/indexing/reloading.
-- [ ] Add a clear recovery path for unsaved documents.
+- [x] Test backup creation and restore.
+- [x] Test interrupted writes.
+- [x] Test refactoring failure and rollback.
+- [x] Test external modification conflicts.
+- [x] Test world close while saving/indexing/reloading.
+- [x] Add a clear recovery path for unsaved documents.
 
 ## P14-03 — Cross-loader acceptance
 
@@ -1594,30 +1610,33 @@ Run the same scenario on Fabric and NeoForge:
 14. Run Function.
 15. Close world while DataBench is open.
 
-Record any loader-specific differences.
+See [the four integrated-client results and loader differences](docs/audit/ACCEPTANCE.md).
 
 ## P14-04 — UX acceptance
 
-- [ ] Test all supported GUI scales.
-- [ ] Test narrow and wide screens.
-- [ ] Test keyboard-only workflow.
-- [ ] Test IME and CJK.
-- [ ] Test keymap conflicts.
-- [ ] Test empty/loading/error/read-only states.
-- [ ] Test tool-window restoration.
-- [ ] Test all actions through Find Action.
+- [x] Test GUI scales 1 to 4, the available range at the sampled game window sizes.
+- [x] Test narrow and wide screens.
+- [~] Keyboard review for rename, reload and execution passed. Exercise project selection and
+  destructive file operations without calling the workbench programmatically.
+- [~] Verify a native CJK input method and composition at different scales.
+- [x] Test keymap conflicts.
+- [~] Verify transient loading and error states in game. Automated tests cover state transitions and
+  ZIP editing was checked live.
+- [x] Test tool-window restoration.
+- [~] All 94 actions were found through Find Action. Execute each under its required selection,
+  permissions and workspace state.
 
 ## P14-05 — Documentation and release
 
-- [ ] Update README to link to `DESIGN.md` and `PLAN.md`.
-- [ ] Remove the old `ROADMAP.md` or leave only a short migration pointer; never maintain duplicate
+- [x] Update README to link to `DESIGN.md` and `PLAN.md`.
+- [x] Remove the old `ROADMAP.md` or leave only a short migration pointer; never maintain duplicate
   plans.
-- [ ] Update ADR index.
-- [ ] Document supported file/resource types.
-- [ ] Document unsupported language features honestly.
-- [ ] Document backup and conflict behavior.
-- [ ] Document Fabric/NeoForge version matrix.
-- [ ] Prepare release notes and known limitations.
+- [x] Update ADR index.
+- [x] Document supported file/resource types.
+- [x] Document unsupported language features honestly.
+- [x] Document backup and conflict behavior.
+- [x] Document Fabric/NeoForge version matrix.
+- [x] Prepare release notes and known limitations.
 
 **P14 exit gate:** reproducible builds, test matrix, user workflows, backup/recovery, and
 documentation are complete.
@@ -1676,9 +1695,7 @@ Do not claim “IntelliJ-like IDE support” as a single checkbox. Track each fe
 
 ## 3. Required test commands
 
-The current repository root test task must be expanded as modules are introduced.
-
-Expected command set after P4 module creation:
+Run the following tasks with JDK 25. The Paper build opts in to the companion project.
 
 ```bash
 ./gradlew :modules:core:test
@@ -1686,6 +1703,9 @@ Expected command set after P4 module creation:
 ./gradlew :modules:application:test
 ./gradlew :modules:presentation:test
 ./gradlew :modules:common:test
+./gradlew :modules:language:test262 :modules:protocol:test :modules:tooling:build
+./gradlew :26.2-fabric:build :26.2-neoforge:build
+./gradlew -Ppaper :platform:paper:build
 ./gradlew checkArchitecture
 ./gradlew :26.1.2-fabric:build
 ./gradlew :26.1.2-neoforge:build
@@ -1737,11 +1757,9 @@ Never silently change an Accepted ADR in code.
 
 ---
 
-## 5. First implementation sequence
+## 5. First implementation sequence (historical)
 
-The next Agent session should not begin by redesigning the whole UI or adding completion.
-
-Execute in this exact order:
+The original dependency order is preserved for reference.
 
 1. P4-01 — Freeze and characterize the P3 baseline.
 2. P4-02 — Fix modern 26.1.2 pack metadata and tests.

@@ -110,6 +110,17 @@
 - [Find and replace text in file](https://www.jetbrains.com/help/idea/finding-and-replacing-text-in-file.html)
     - Confirms the in-editor Find/Replace interaction model used by P6.
 
+### New UI icon references
+
+- [JetBrains IntelliJ Platform UI Guidelines for icons](https://plugins.jetbrains.com/docs/intellij/icons.html#new-ui-tool-window-icons)
+- Installed IntelliJ IDEA 2026.3 `lib/intellij.platform.icons.jar`, including the `expui`
+  general, file type, node and tool window symbols. IntelliJ Community icon designs are credited to
+  JetBrains s.r.o. and contributors under Apache-2.0.
+- [DataBench redraws](audit/new-ui-icons.png) use hand-positioned one-pixel paths on a 16×16 grid,
+  including monochrome tool window variants for tinting. The textures contain no intermediate
+  opacity levels. Rebuild them from the repository root with
+  `java -Djava.awt.headless=true tools/GenerateIcons.java`.
+
 ## 8. Version-Checking Principles
 
 1. Official documentation and compatibility lists in actual release files take precedence over

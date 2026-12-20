@@ -1,7 +1,8 @@
 # DataBench — Product and Technical Design
 
 > **Document:** `DESIGN.md`  
-> **Status:** Target design for the post-P3 refactor  
+> **Status:** Product design and historical baseline.
+> See [the current verification record](docs/audit/ACCEPTANCE.md).
 > **Reviewed repository snapshot:** 2026-12-07  
 > **Target baseline:** Minecraft Java 26.1.2, Fabric + NeoForge, Java 25, Kotlin 2.4.21  
 > **Product reference:** JetBrains IDEs, especially IntelliJ IDEA, WebStorm, and Rider
@@ -110,11 +111,11 @@ Unless a later product decision explicitly changes scope, DataBench is not inten
 - A promise of support for every Minecraft version at launch.
 - A debugger with arbitrary JVM breakpoints.
 
-Advanced NBT/SNBT tools, Git integration, remote editing, Paper, external LSP, and multi-version
-support remain valid future directions. They must not compromise the first stable in-game IDE
-architecture.
+The project now includes optional remote editing, a Paper companion, stdio LSP and a 26.2 build
+profile. See [the implementation plan](PLAN.md) for the verification status. Advanced NBT/SNBT
+support and in-game Git operations remain outside the first stable release.
 
-## 2. Current repository audit
+## 2. Historical P3 repository audit
 
 ### 2.1 Audited baseline
 
@@ -584,7 +585,7 @@ The game UI can be opened at different GUI scales and window sizes.
 Provide explicit states for:
 
 - No world loaded.
-- Remote server connected but remote workspace not yet supported.
+- Remote server connected without an available or authorized workspace.
 - No data packs found.
 - Pack scan in progress.
 - Pack scan failed.
@@ -643,12 +644,13 @@ platform/
   fabric/            Fabric entrypoint and Fabric-only adapters
   neoforge/          NeoForge entrypoint and NeoForge-only adapters
 
-Future:
+Additional targets:
+  modules/tooling/   CLI, catalog generation and stdio LSP
   modules/protocol/  Versioned remote protocol DTOs and serialization
   platform/paper/    Paper companion plugin
 ```
 
-The two Stonecutter cells remain build targets, not architecture modules.
+Four Stonecutter cells build the two supported versions on both loaders.
 
 Dependency direction:
 
@@ -1421,8 +1423,9 @@ implement its own small domain-specific equivalents.
 
 ### 12.3 External language tooling
 
-Keep an internal Kotlin API for in-game calls. An LSP adapter can be added later using LSP4J if
-external editor integration becomes a real requirement.
+In-game calls use an internal Kotlin API. The standalone stdio LSP adapter uses the same language
+services. [ADR 0020](docs/adr/0020-external-tooling.md) describes its capabilities and the decision
+to keep LSP dependencies outside the game.
 
 Do not make the in-game editor speak JSON-RPC to its own language engine unless a separate process
 or external service is actually needed.
@@ -1447,7 +1450,7 @@ If adopted:
 4. Verify both Fabric and NeoForge.
 5. Do not let the API become a dependency of the language engine.
 
-The future Paper plugin must remain independent of Architectury and Minecraft client classes.
+The optional Paper plugin remains independent of Architectury and Minecraft client classes.
 
 ## 14. Testing and quality model
 
