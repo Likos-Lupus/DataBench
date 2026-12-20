@@ -1,10 +1,13 @@
 package top.likoslupus.databench.language.index
 
+import top.likoslupus.databench.core.document.DocumentId
 import top.likoslupus.databench.core.workspace.model.WorkspacePath
 
 class ProjectIndex(
     initialWorkspaceGeneration: Long,
 ) {
+
+    private val baselines = HashMap<WorkspacePath, FileIndexEntry>()
 
     @Volatile
     private var current: IndexSnapshot = IndexSnapshot.of(
@@ -45,18 +48,14 @@ class ProjectIndex(
             return IndexUpdateResult.Applied(current, IndexDelta.Unchanged)
         }
 
-        val delta = if (previous == null) {
-            current = IndexSnapshot.of(
-                revision = current.revision + 1,
-                workspaceGeneration = current.workspaceGeneration,
-                files = current.files + (entry.path to entry),
-                status = current.status,
-            )
-            IndexDelta.Added(entry)
-        } else {
-            current = current.replace(previous, entry)
-            IndexDelta.Replaced(previous, entry)
+        if (entry.isEditorBacked && previous != null && !previous.isEditorBacked) {
+            baselines[entry.path] = previous
+        } else if (!entry.isEditorBacked) {
+            baselines.remove(entry.path)
         }
+        current = current.change(previous, entry)
+        val delta =
+            if (previous == null) IndexDelta.Added(entry) else IndexDelta.Replaced(previous, entry)
         return IndexUpdateResult.Applied(current, delta)
     }
 
@@ -74,15 +73,46 @@ class ProjectIndex(
         }
         val previous = current.files[path]
             ?: return IndexUpdateResult.Applied(current, IndexDelta.Unchanged)
-        val files = LinkedHashMap(current.files)
-        files.remove(path)
-        current = IndexSnapshot.of(
-            revision = current.revision + 1,
-            workspaceGeneration = current.workspaceGeneration,
-            files = files,
-            status = current.status,
-        )
+        baselines.remove(path)
+        current = current.change(previous, null)
         return IndexUpdateResult.Applied(current, IndexDelta.Removed(previous))
+    }
+
+    @Synchronized
+    fun closeEditor(path: WorkspacePath, id: DocumentId) {
+        val editor = current.files[path] ?: return
+        if (editor.stamp.documentId != id) return
+        current = current.change(editor, baselines.remove(path))
+    }
+
+    @Synchronized
+    fun publishDisk(
+        entries: Collection<FileIndexEntry>,
+        generation: Long,
+        status: IndexStatus,
+    ): IndexSnapshot? {
+        if (generation != current.workspaceGeneration) return null
+        val merged = entries.associateByTo(LinkedHashMap()) { it.path }
+        require(merged.values.all { !it.isEditorBacked && it.stamp.workspaceGeneration == generation })
+        baselines.clear()
+        for ((path, file) in current.files) {
+            if (!file.isEditorBacked) continue
+            merged.put(path, file)?.let { baselines[path] = it }
+        }
+        val removed = current.files.keys.filterNot { it in merged }
+        val changes = merged.values.filter { current.files[it.path] != it }
+        if (removed.size + changes.size > 16) {
+            current = IndexSnapshot.of(current.revision + 1, generation, merged, status)
+        } else {
+            var next = current
+            for (path in removed)
+                next = next.change(next.files.getValue(path), null)
+            for (entry in changes)
+                next = next.change(next.files[entry.path], entry)
+            if (next.status != status) next = next.withStatus(status)
+            current = next
+        }
+        return current
     }
 
     @Synchronized
@@ -100,6 +130,7 @@ class ProjectIndex(
                 rejected = true
             }
         }
+        baselines.clear()
         current = IndexSnapshot.of(
             revision = current.revision + 1,
             workspaceGeneration = workspaceGeneration,
@@ -111,6 +142,7 @@ class ProjectIndex(
 
     @Synchronized
     fun invalidateWorkspace(workspaceGeneration: Long): IndexSnapshot {
+        baselines.clear()
         current = IndexSnapshot.of(
             revision = current.revision + 1,
             workspaceGeneration = workspaceGeneration,

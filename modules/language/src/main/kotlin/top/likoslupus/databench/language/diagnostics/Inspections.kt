@@ -29,7 +29,9 @@ object Inspections {
             }
             if (!entry.referencesComplete && entry.descriptor.language != LanguageId.PLAIN_TEXT)
                 canProveUnused = false
-            result += document(entry)
+            if (entry.issues.isNotEmpty() || entry.schemaViolations.isNotEmpty()) result += document(
+                entry
+            )
             val snapshot = runtime?.takeIf {
                 it.minecraftVersion == entry.stamp.minecraftVersion &&
                         (entry.stamp.runtimeGeneration == null ||

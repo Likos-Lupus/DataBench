@@ -163,88 +163,82 @@ enum class IndexStatus {
 class IndexSnapshot private constructor(
     val revision: Long,
     val workspaceGeneration: Long,
-    files: Map<WorkspacePath, FileIndexEntry>,
-    declarationsById: Map<SymbolId, List<SymbolDeclaration>>,
-    referencesByFile: Map<WorkspacePath, List<SymbolReference>>,
-    private val usagesById: Map<SymbolId, List<SymbolReference>>,
+    private val fileTable: IndexTable<WorkspacePath, FileIndexEntry>,
+    private val symbolTable: IndexTable<SymbolId, List<SymbolDeclaration>>,
+    private val referenceTable: IndexTable<WorkspacePath, List<SymbolReference>>,
+    private val usagesById: IndexTable<SymbolId, List<SymbolReference>>,
     val status: IndexStatus,
 ) {
 
-    val files: Map<WorkspacePath, FileIndexEntry> = Collections.unmodifiableMap(files)
+    val files: Map<WorkspacePath, FileIndexEntry> = Collections.unmodifiableMap(fileTable)
     val declarationsById: Map<SymbolId, List<SymbolDeclaration>> =
-        Collections.unmodifiableMap(declarationsById)
+        Collections.unmodifiableMap(symbolTable)
     val referencesByFile: Map<WorkspacePath, List<SymbolReference>> =
-        Collections.unmodifiableMap(referencesByFile)
+        Collections.unmodifiableMap(referenceTable)
 
     internal fun withStatus(status: IndexStatus) =
         IndexSnapshot(
             revision + 1,
             workspaceGeneration,
-            files,
-            declarationsById,
-            referencesByFile,
+            fileTable,
+            symbolTable,
+            referenceTable,
             usagesById,
-            status,
+            status
         )
 
-    internal fun replace(previous: FileIndexEntry, next: FileIndexEntry): IndexSnapshot {
-        val updatedFiles = LinkedHashMap(files)
-        updatedFiles[next.path] = next
-        val replacements = next.declarations.groupBy { it.symbolId }
-        val previousIds = previous.declarations.mapTo(mutableSetOf()) { it.symbolId }
-        if (previousIds != replacements.keys)
-            return of(revision + 1, workspaceGeneration, updatedFiles, status)
-
-        val updatedSymbols = if (replacements.isEmpty()) declarationsById else {
-            val result = LinkedHashMap(declarationsById)
-            for ((id, values) in replacements) {
-                val otherFiles = declarations(id).filterNot { it.path == next.path }
-                result[id] = (otherFiles + values).sortedWith(declarationOrder)
-            }
-            result
-        }
-        val updatedReferences = if (previous.references == next.references) referencesByFile else {
-            LinkedHashMap(referencesByFile).apply {
-                this[next.path] = next.references.sortedWith(referenceOrder)
+    internal fun change(previous: FileIndexEntry?, next: FileIndexEntry?): IndexSnapshot {
+        val path = next?.path ?: requireNotNull(previous).path
+        val symbols = mutableMapOf<SymbolId, List<SymbolDeclaration>?>()
+        if (previous?.declarations != next?.declarations) {
+            val replacements = next?.declarations.orEmpty().groupBy { it.symbolId }
+            val affected = previous?.declarations.orEmpty().mapTo(mutableSetOf()) { it.symbolId }
+            affected.addAll(replacements.keys)
+            for (id in affected) {
+                val others = declarations(id).filterNot { it.path == path }
+                val values = others + replacements[id].orEmpty()
+                symbols[id] = if (values.isEmpty()) null else values.sortedWith(declarationOrder)
             }
         }
-        val updatedUsages = if (updatedReferences === referencesByFile &&
-            previous.status == next.status
-        )
-            usagesById
-        else replaceUsages(previous, next, updatedReferences)
+        val references = if (previous?.references == next?.references) referenceTable else {
+            referenceTable.changing(mapOf(path to next?.references?.sortedWith(referenceOrder)))
+        }
+        val usages =
+            if (references === referenceTable && previous?.status == next?.status) usagesById
+            else replaceUsages(path, previous, next, references)
         return IndexSnapshot(
             revision + 1,
             workspaceGeneration,
-            updatedFiles,
-            updatedSymbols,
-            updatedReferences,
-            updatedUsages,
+            fileTable.changing(mapOf(path to next)),
+            symbolTable.changing(symbols),
+            references,
+            usages,
             status,
         )
     }
 
     private fun replaceUsages(
-        previous: FileIndexEntry,
-        next: FileIndexEntry,
+        path: WorkspacePath,
+        previous: FileIndexEntry?,
+        next: FileIndexEntry?,
         references: Map<WorkspacePath, List<SymbolReference>>,
-    ): Map<SymbolId, List<SymbolReference>> {
-        val additions = indexUsages(listOf(next), references)
-        val affected = previous.references.mapTo(mutableSetOf()) { it.symbolId }
+    ): IndexTable<SymbolId, List<SymbolReference>> {
+        val additions = HashMap<SymbolId, MutableList<SymbolReference>>()
+        if (next != null) collectUsages(next, references.getValue(path), additions)
+        val affected = previous?.references.orEmpty().mapTo(mutableSetOf()) { it.symbolId }
         affected.addAll(additions.keys)
         if (affected.isEmpty()) return usagesById
-        val updated = HashMap(usagesById)
-        val path = next.path.toString()
+        val changes = HashMap<SymbolId, List<SymbolReference>?>()
         for (id in affected) {
-            val others = usagesById[id].orEmpty().filterTo(mutableListOf()) { it.path != next.path }
+            val others = usagesById[id].orEmpty().filterTo(mutableListOf()) { it.path != path }
             val incoming = additions[id]
             if (incoming != null) {
-                val insertion = others.binarySearchBy(path) { it.path.toString() }.inv()
+                val insertion = others.binarySearchBy(path.toString()) { it.path.toString() }.inv()
                 others.addAll(insertion, incoming)
             }
-            if (others.isEmpty()) updated.remove(id) else updated[id] = others
+            changes[id] = others.ifEmpty { null }
         }
-        return updated
+        return usagesById.changing(changes)
     }
 
     val namespaces: Set<String>
@@ -304,7 +298,14 @@ class IndexSnapshot private constructor(
         if (reference.dynamic) {
             return ReferenceResolution.Dynamic(reference.symbolId)
         }
-        val candidates = declarations(reference.symbolId)
+        val definitions = declarations(reference.symbolId)
+        if (definitions.isEmpty()) return ReferenceResolution.Unresolved(reference.symbolId)
+        if (definitions.size == 1) {
+            val only = definitions.single()
+            return if (only.kind in reference.expectedKinds) ReferenceResolution.Resolved(only)
+            else ReferenceResolution.Unresolved(reference.symbolId)
+        }
+        val candidates = definitions
                 .filter { it.kind in reference.expectedKinds }
                 .distinctBy { it.path to it.range }
         if (candidates.isEmpty()) {
@@ -374,25 +375,22 @@ class IndexSnapshot private constructor(
             { it.symbolId.value },
         )
 
-        private fun indexUsages(
-            files: Collection<FileIndexEntry>,
-            references: Map<WorkspacePath, List<SymbolReference>>,
-        ): Map<SymbolId, List<SymbolReference>> {
-            val usages = HashMap<SymbolId, MutableList<SymbolReference>>()
-            for (file in files) {
-                if (file.status == FileAnalysisStatus.FAILED ||
-                    file.status == FileAnalysisStatus.CANCELLED ||
-                    !WorkspacePathRules.isEditableTextFile(file.path)
-                ) continue
-                for (reference in references.getValue(file.path)) {
-                    if (reference.dynamic) continue
-                    val bucket = usages.getOrPut(reference.symbolId) { mutableListOf() }
-                    val last = bucket.lastOrNull()
-                    if (last?.path == file.path && last.range == reference.range) continue
-                    bucket.add(reference)
-                }
+        private fun collectUsages(
+            file: FileIndexEntry,
+            references: List<SymbolReference>,
+            usages: MutableMap<SymbolId, MutableList<SymbolReference>>,
+        ) {
+            if (references.isEmpty() || file.status == FileAnalysisStatus.FAILED ||
+                file.status == FileAnalysisStatus.CANCELLED ||
+                !WorkspacePathRules.isEditableTextFile(file.path)
+            ) return
+            for (reference in references) {
+                if (reference.dynamic) continue
+                val bucket = usages.getOrPut(reference.symbolId) { mutableListOf() }
+                val last = bucket.lastOrNull()
+                if (last?.path == file.path && last.range == reference.range) continue
+                bucket.add(reference)
             }
-            return usages
         }
 
         fun of(
@@ -403,25 +401,28 @@ class IndexSnapshot private constructor(
         ): IndexSnapshot {
             require(revision >= 0) { "revision must not be negative" }
             require(workspaceGeneration >= 0) { "workspaceGeneration must not be negative" }
-            val orderedFiles = files.entries
-                    .map { it.key.toString() to it }
-                    .sortedBy { it.first }
-                    .associate { (_, entry) -> entry.key to entry.value }
-            val grouped = orderedFiles.values.asSequence()
-                    .flatMap { it.declarations }
-                    .groupBy { it.symbolId }
-            val declarations = grouped.keys.sortedBy { it.value }
-                    .associateWith { grouped.getValue(it).sortedWith(declarationOrder) }
-            val references = orderedFiles.mapValues {
-                it.value.references.sortedWith(referenceOrder)
+            val orderedFiles = IndexTable.of(files)
+            val declarations = LinkedHashMap<SymbolId, MutableList<SymbolDeclaration>>(files.size)
+            val usages = LinkedHashMap<SymbolId, MutableList<SymbolReference>>()
+            val references = orderedFiles.transformValues { file ->
+                for (declaration in file.declarations) {
+                    declarations.getOrPut(declaration.symbolId) { ArrayList(1) }.add(declaration)
+                }
+                val sorted = file.references.sortedWith(referenceOrder)
+                collectUsages(file, sorted, usages)
+                sorted
+            }
+            declarations.replaceAll { _, values ->
+                if (values.size > 1) values.sortWith(declarationOrder)
+                Collections.unmodifiableList(values)
             }
             return IndexSnapshot(
                 revision = revision,
                 workspaceGeneration = workspaceGeneration,
-                files = orderedFiles,
-                declarationsById = declarations,
-                referencesByFile = references,
-                usagesById = indexUsages(orderedFiles.values, references),
+                fileTable = orderedFiles,
+                symbolTable = IndexTable.of<SymbolId, List<SymbolDeclaration>>(declarations),
+                referenceTable = references,
+                usagesById = IndexTable.of<SymbolId, List<SymbolReference>>(usages),
                 status = status,
             )
         }

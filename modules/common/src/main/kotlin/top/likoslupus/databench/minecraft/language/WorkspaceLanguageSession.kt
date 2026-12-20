@@ -80,7 +80,7 @@ abstract class WorkspaceLanguageSession : AutoCloseable {
         path: WorkspacePath,
     ) {
         coordinator.cancel(documentId)
-        index.remove(path, workspaceGeneration)
+        index.closeEditor(path, documentId)
         workspace.read(path)
                 .thenCompose { content -> analyzeDiskText(path, content.text) }
                 .toCompletableFuture()

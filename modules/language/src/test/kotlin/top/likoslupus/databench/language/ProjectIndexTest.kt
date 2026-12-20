@@ -360,4 +360,50 @@ class ProjectIndexTest {
     private fun id(value: String) =
         requireNotNull(ResourceId.parse(value))
 
+    @Test
+    fun diskRefreshRetainsTheOpenEditorAndRestoresTheNewestDiskVersionOnClose() {
+        val index = ProjectIndex(1)
+        val path = "data/demo/function/test.mcfunction"
+        val first = entry(path, "say first", documentId = null)
+        val saved = entry(path, "say saved", documentId = null)
+        val edited = entry(path, "say unsaved", version = 3)
+        index.update(first)
+        index.update(edited)
+        index.publishDisk(listOf(saved), 1, IndexStatus.READY)
+        val snapshot = index.snapshot()
+        index.closeEditor(first.path, DocumentId("other"))
+        assertSame(edited, index.snapshot().files[first.path])
+        index.closeEditor(first.path, requireNotNull(edited.stamp.documentId))
+        assertSame(saved, index.snapshot().files[first.path])
+        assertSame(edited, snapshot.files[first.path])
+    }
+
+    @Test
+    fun changingTheKeySetAcrossIndexPartitionsKeepsIterationAndUsagesStable() {
+        val entries = (0 until 540).map { i ->
+            entry("data/demo/function/f$i.mcfunction", "say $i")
+        }
+        val index = ProjectIndex(1)
+        index.rebuild(entries.reversed())
+        val earlier = index.snapshot()
+        val files = entries.associateByTo(mutableMapOf()) { it.path }
+        for (i in 0 until 540 step 13) {
+            val file = entries[i]
+            index.remove(file.path)
+            files.remove(file.path)
+            val tag = entry("data/demo/tags/function/t$i.json", """{"values":["demo:f1"]}""")
+            index.update(tag)
+            files[tag.path] = tag
+        }
+        val now = index.snapshot()
+        val full = IndexSnapshot.of(0, 1, files)
+        val target = entries[1].declarations.single()
+        assertTrue(now.isEquivalentTo(full))
+        assertEquals(full.files.keys.toList(), now.files.keys.toList())
+        assertEquals(full.declarationsById.keys.toList(), now.declarationsById.keys.toList())
+        assertEquals(full.usages(target), now.usages(target))
+        assertEquals(540, earlier.files.size)
+        assertTrue(earlier.usages(target).isEmpty())
+    }
+
 }
