@@ -77,6 +77,7 @@ include(
     ":modules:application",
     ":modules:presentation",
     ":modules:common",
+    ":modules:tooling",
 )
 
 stonecutter {
